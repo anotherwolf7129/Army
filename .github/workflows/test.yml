@@ -12,3 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift build
       - run: swift test
+      - run: swift run heat 27 --work heavy --mopp 4
+      - run: swift run heat lane 27 --mopp 4 heavy:2 moderate:2 easy:1 very-heavy:1
+      - run: swift run heat schedule 27 --work heavy --mopp 4 --minutes 60
+      - run: swift run heat table

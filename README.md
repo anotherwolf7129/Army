@@ -24,6 +24,7 @@ water per hour and the crew needed to keep each decon station staffed.
 | `Sources/HeatCore/KoreanStage.swift` | 관찰 / 대비 / 조정 / 제한 / 중지 mapping |
 | `Sources/HeatCore/CrewRotation.swift` | People per position and per lane |
 | `Sources/HeatCore/CycleSchedule.swift` | Work/rest timeline for the timer |
+| `Sources/heat/main.swift` | Command line tool for Codespaces and Actions |
 | `Tests/HeatCoreTests` | Unit tests (run on Linux or macOS) |
 | `App/` | SwiftUI app shell (iOS 17) |
 
@@ -32,14 +33,37 @@ including the GitHub Actions job in `.github/workflows/test.yml`.
 
 ## Running
 
+### Without a Mac
+
+The `heat` command line tool runs the same calculations as the app. There are
+two ways to use it from any computer with a browser.
+
+**From the GitHub website.** Open the **Actions** tab, pick **heat planner**,
+press **Run workflow**, fill in the reading, work and MOPP level, and run it.
+Open the finished run to see the result on its summary page. Enter readings
+only. Run logs are kept on GitHub, so never type unit names or locations.
+
+**In a Codespace.** Press **Code**, then **Codespaces**, then **Create codespace**.
+The dev container in `.devcontainer/` comes with Swift. In its terminal:
+
 ```sh
-swift test                       # core logic and tests
+swift run heat 27 --work heavy --mopp 4                      # one assessment
+swift run heat lane 27 --mopp 4 heavy:2 moderate:2 easy:1    # decon lane crew
+swift run heat schedule 27 --work heavy --mopp 4             # work/rest timeline
+swift run heat table                                         # Table 3–2
+swift run heat help                                          # every option
+swift test                                                   # unit tests
+```
+
+Work intensity is `easy`, `moderate`, `heavy` or `very-heavy`. MOPP is `none`
+or `0` to `4`.
+
+### On a Mac (iPhone app)
+
+```sh
 brew install xcodegen            # once
 cd App && xcodegen && open HeatPlanner.xcodeproj
 ```
-
-In GitHub Codespaces, the dev container in `.devcontainer/` comes with Swift,
-so `swift test` works in a new codespace with no setup.
 
 To install on your own iPhone, pick your device in Xcode and sign with a free
 personal team.

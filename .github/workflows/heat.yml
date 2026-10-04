@@ -1,0 +1,56 @@
+# Runs the planner from the GitHub website: Actions tab → "heat planner" → Run workflow.
+# The result appears on the run's summary page. Enter readings only, never unit data.
+name: heat planner
+
+on:
+  workflow_dispatch:
+    inputs:
+      wbgt:
+        description: 온도지수 (WBGT, °C)
+        required: true
+        default: "27"
+      work:
+        description: 작업 강도 (assess, schedule)
+        type: choice
+        options: [easy, moderate, heavy, very-heavy]
+        default: heavy
+      mopp:
+        description: 복장 (MOPP)
+        type: choice
+        options: [none, "0", "1", "2", "3", "4"]
+        default: "4"
+      stations:
+        description: 제독 스테이션 강도:위치 수 (lane), 공백으로 구분
+        required: false
+        default: heavy:2 moderate:2 easy:1
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    container: swift:5.10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --product heat
+      - name: Run planner
+        shell: bash
+        env:
+          WBGT: ${{ inputs.wbgt }}
+          WORK: ${{ inputs.work }}
+          MOPP: ${{ inputs.mopp }}
+          STATIONS: ${{ inputs.stations }}
+        run: |
+          set -o pipefail
+          heat="$(swift build -c release --show-bin-path)/heat"
+          read -r -a stations <<< "$STATIONS"
+          {
+            echo '## 평가'; echo '```'
+            "$heat" "$WBGT" --work "$WORK" --mopp "$MOPP"
+            echo '```'; echo '## 작업/휴식 시간표 (2시간)'; echo '```'
+            "$heat" schedule "$WBGT" --work "$WORK" --mopp "$MOPP"
+            echo '```'
+            if [ ${#stations[@]} -gt 0 ]; then
+              echo '## 제독 교대'; echo '```'
+              "$heat" lane "$WBGT" --mopp "$MOPP" "${stations[@]}"
+              echo '```'
+            fi
+          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

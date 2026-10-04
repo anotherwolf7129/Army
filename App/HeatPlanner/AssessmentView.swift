@@ -53,24 +53,3 @@ struct AssessmentView: View {
         }
     }
 }
-
-extension HeatWarning {
-    var message: String {
-        switch self {
-        case .partialMOPPNoPublishedValue(let policy):
-            return policy == .treatAsMOPP4
-                ? "MOPP 1~3은 공개된 보정값이 없어 MOPP 4 기준으로 계산했습니다."
-                : "MOPP 1~3은 공개된 보정값이 없어 보정하지 않았습니다."
-        case .veryHeavyAdjustmentAssumed:
-            return "매우 힘든 작업의 보호의 보정값은 공개되지 않아 힘든 작업 기준(+20 °F)을 적용했습니다."
-        case .koreanStageRaised(let from, let to):
-            return "복장 보정으로 단계가 \(from.koreanName)에서 \(to.koreanName)(으)로 올라갑니다."
-        case .atOrAboveStopLine:
-            return "보정 온도지수가 중지 기준 이상입니다."
-        case .tableUnverified:
-            return "표 값이 원문과 대조 검증되지 않았습니다."
-        case .invalidThresholdsUsedDefault:
-            return "단계 기준값이 올바르지 않아 기본값을 사용했습니다."
-        }
-    }
-}
