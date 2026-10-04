@@ -5,11 +5,10 @@ struct AssessmentView: View {
     @State private var wbgtC = 27.0
     @State private var intensity = WorkIntensity.moderate
     @State private var mopp = MOPPLevel.none
-    @State private var bodyArmor = false
 
     private var assessment: HeatAssessment {
         HeatPlanner().assess(HeatInput(wbgtC: wbgtC, intensity: intensity,
-                                       clothing: Clothing(mopp: mopp, bodyArmor: bodyArmor)))
+                                       clothing: Clothing(mopp: mopp)))
     }
 
     var body: some View {
@@ -27,7 +26,6 @@ struct AssessmentView: View {
                         Picker("복장", selection: $mopp) {
                             ForEach(MOPPLevel.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
-                        Toggle("방탄복", isOn: $bodyArmor)
                     }
                     Section("결과") {
                         let a = assessment
@@ -63,8 +61,8 @@ extension HeatWarning {
             return policy == .treatAsMOPP4
                 ? "MOPP 1~3은 공개된 보정값이 없어 MOPP 4 기준으로 계산했습니다."
                 : "MOPP 1~3은 공개된 보정값이 없어 보정하지 않았습니다."
-        case .stackedAdjustments:
-            return "보호의와 방탄복 보정을 합산했습니다. 과대 추정일 수 있습니다."
+        case .veryHeavyAdjustmentAssumed:
+            return "매우 힘든 작업의 보호의 보정값은 공개되지 않아 힘든 작업 기준(+20 °F)을 적용했습니다."
         case .koreanStageRaised(let from, let to):
             return "복장 보정으로 단계가 \(from.koreanName)에서 \(to.koreanName)(으)로 올라갑니다."
         case .atOrAboveStopLine:

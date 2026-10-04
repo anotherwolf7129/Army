@@ -4,7 +4,7 @@ import HeatCore
 /// Work/rest timer for whoever runs the lane. Runs only while the screen is open.
 struct CycleTimerView: View {
     @State private var wbgtC = 27.0
-    @State private var intensity = WorkIntensity.hard
+    @State private var intensity = WorkIntensity.heavy
     @State private var mopp = MOPPLevel.mopp4
     @State private var start: Date?
 

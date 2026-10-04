@@ -36,7 +36,8 @@ extension WorkIntensity {
         switch self {
         case .easy: return "가벼운 작업"
         case .moderate: return "보통 작업"
-        case .hard: return "힘든 작업"
+        case .heavy: return "힘든 작업"
+        case .veryHeavy: return "매우 힘든 작업"
         }
     }
 }

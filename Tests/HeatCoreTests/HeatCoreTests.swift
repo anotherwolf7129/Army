@@ -10,7 +10,7 @@ final class ConversionTests: XCTestCase {
 
     func testClothingAdjustmentsInCelsius() {
         XCTAssertEqual(WBGT.celsiusDelta(fromFahrenheitDelta: TBMed507.mopp4EasyAddF), 5.6, accuracy: 0.05)
-        XCTAssertEqual(WBGT.celsiusDelta(fromFahrenheitDelta: TBMed507.mopp4ModerateHardAddF), 11.1, accuracy: 0.05)
+        XCTAssertEqual(WBGT.celsiusDelta(fromFahrenheitDelta: TBMed507.mopp4ModerateHeavyAddF), 11.1, accuracy: 0.05)
     }
 
     func testFluidLimitsInLiters() {
@@ -62,10 +62,20 @@ final class TableTests: XCTestCase {
         XCTAssertEqual(HeatCategory(wbgtF: 110.0), .five)
     }
 
+    /// Spot checks against Table 3–2 of the 12 April 2022 edition.
     func testHottestCategoryRow() {
-        XCTAssertEqual(HeatCategory.five.entry(for: .easy), TableEntry(.cycle(50, 10), 1.0))
+        XCTAssertEqual(HeatCategory.five.entry(for: .easy), TableEntry(.noLimit, 1.0))
         XCTAssertEqual(HeatCategory.five.entry(for: .moderate), TableEntry(.cycle(20, 40), 1.0))
-        XCTAssertEqual(HeatCategory.five.entry(for: .hard), TableEntry(.cycle(10, 50), 1.0))
+        XCTAssertEqual(HeatCategory.five.entry(for: .heavy), TableEntry(.cycle(15, 45), 1.0))
+        XCTAssertEqual(HeatCategory.five.entry(for: .veryHeavy), TableEntry(.cycle(10, 50), 1.0))
+    }
+
+    func testRowsThatChangedFrom2003() {
+        XCTAssertEqual(HeatCategory.two.entry(for: .moderate), TableEntry(.noLimit, 0.75))
+        XCTAssertEqual(HeatCategory.three.entry(for: .moderate), TableEntry(.noLimit, 0.75))
+        XCTAssertEqual(HeatCategory.four.entry(for: .moderate), TableEntry(.cycle(50, 10), 0.75))
+        XCTAssertEqual(HeatCategory.one.entry(for: .veryHeavy), TableEntry(.cycle(20, 40), 1.0))
+        XCTAssertEqual(HeatCategory.two.entry(for: .veryHeavy), TableEntry(.cycle(15, 45), 1.0))
     }
 }
 
@@ -91,14 +101,14 @@ final class KoreanStageTests: XCTestCase {
 final class AssessmentTests: XCTestCase {
     let planner = HeatPlanner()
 
-    /// The headline case: a reading of 27 becomes about 38 for hard work in MOPP 4.
+    /// The headline case: a reading of 27 becomes about 38 for heavy work in MOPP 4.
     func testDeconCrewInMOPP4() {
-        let a = planner.assess(HeatInput(wbgtC: 27, intensity: .hard, clothing: Clothing(mopp: .mopp4)))
+        let a = planner.assess(HeatInput(wbgtC: 27, intensity: .heavy, clothing: Clothing(mopp: .mopp4)))
         XCTAssertEqual(a.adjustmentF, 20)
         XCTAssertEqual(a.adjustedWBGTF, 100.6, accuracy: 1e-9)
         XCTAssertEqual(a.adjustedWBGTC, 38.1, accuracy: 0.05)
         XCTAssertEqual(a.category, .five)
-        XCTAssertEqual(a.workRest, .cycle(10, 50))
+        XCTAssertEqual(a.workRest, .cycle(15, 45))
         XCTAssertEqual(a.quartsPerHour, 1.0)
         XCTAssertEqual(a.unadjustedStage, .prepare)
         XCTAssertEqual(a.adjustedStage, .stop)
@@ -121,11 +131,11 @@ final class AssessmentTests: XCTestCase {
         let a = planner.assess(HeatInput(wbgtC: 27, intensity: .easy, clothing: Clothing(mopp: .mopp4)))
         XCTAssertEqual(a.adjustmentF, 10)
         XCTAssertEqual(a.category, .five)
-        XCTAssertEqual(a.workRest, .cycle(50, 10))
+        XCTAssertEqual(a.workRest, .noLimit)
     }
 
     func testBelowTable() {
-        let a = planner.assess(HeatInput(wbgtC: 24, intensity: .hard))
+        let a = planner.assess(HeatInput(wbgtC: 24, intensity: .heavy))
         XCTAssertNil(a.category)
         XCTAssertEqual(a.workRest, .noLimit)
         XCTAssertNil(a.quartsPerHour)
@@ -133,20 +143,16 @@ final class AssessmentTests: XCTestCase {
         XCTAssertNil(a.maxHoursAtTableRate)
     }
 
-    func testBodyArmorOnlyInHumidClimates() {
-        let humid = planner.assess(HeatInput(wbgtC: 27, intensity: .moderate, clothing: Clothing(bodyArmor: true)))
-        XCTAssertEqual(humid.adjustmentF, 5)
-        XCTAssertEqual(humid.category, .three)
-        XCTAssertEqual(humid.workRest, .cycle(40, 20))
+    func testVeryHeavyWorkInMOPP4UsesHeavyValueAndWarns() {
+        let a = planner.assess(HeatInput(wbgtC: 27, intensity: .veryHeavy, clothing: Clothing(mopp: .mopp4)))
+        XCTAssertEqual(a.adjustmentF, 20)
+        XCTAssertEqual(a.workRest, .cycle(10, 50))
+        XCTAssertTrue(a.warnings.contains(.veryHeavyAdjustmentAssumed))
 
-        let dry = planner.assess(HeatInput(wbgtC: 27, intensity: .moderate, clothing: Clothing(bodyArmor: true, humid: false)))
-        XCTAssertEqual(dry.adjustmentF, 0)
-    }
-
-    func testStackedAdjustmentsWarn() {
-        let a = planner.assess(HeatInput(wbgtC: 20, intensity: .hard, clothing: Clothing(mopp: .mopp4, bodyArmor: true)))
-        XCTAssertEqual(a.adjustmentF, 25)
-        XCTAssertTrue(a.warnings.contains(.stackedAdjustments))
+        let heavy = planner.assess(HeatInput(wbgtC: 27, intensity: .heavy, clothing: Clothing(mopp: .mopp4)))
+        XCTAssertFalse(heavy.warnings.contains(.veryHeavyAdjustmentAssumed))
+        let uniform = planner.assess(HeatInput(wbgtC: 27, intensity: .veryHeavy))
+        XCTAssertFalse(uniform.warnings.contains(.veryHeavyAdjustmentAssumed))
     }
 
     func testPartialMOPPDefaultsToMOPP4Adjustment() {
@@ -161,7 +167,7 @@ final class AssessmentTests: XCTestCase {
     }
 
     func testMOPP0AddsNothing() {
-        let a = planner.assess(HeatInput(wbgtC: 27, intensity: .hard, clothing: Clothing(mopp: .mopp0)))
+        let a = planner.assess(HeatInput(wbgtC: 27, intensity: .heavy, clothing: Clothing(mopp: .mopp0)))
         XCTAssertEqual(a.adjustmentF, 0)
     }
 
@@ -184,15 +190,18 @@ final class CrewRotationTests: XCTestCase {
 
     func testLanePlanUsesEachStationsIntensity() {
         let stations = [
-            Station(id: 1, label: "Scrub", positions: 2, intensity: .hard),
+            Station(id: 1, label: "Scrub", positions: 2, intensity: .heavy),
             Station(id: 2, label: "Check", positions: 1, intensity: .easy),
+            Station(id: 3, label: "Carry", positions: 1, intensity: .veryHeavy),
         ]
         let plan = CrewRotation.plan(stations: stations, wbgtC: 27, clothing: Clothing(mopp: .mopp4))
-        XCTAssertEqual(plan.stations[0].assessment.workRest, .cycle(10, 50))
-        XCTAssertEqual(plan.stations[0].totalCrew, 12)
-        XCTAssertEqual(plan.stations[1].assessment.workRest, .cycle(50, 10))
-        XCTAssertEqual(plan.stations[1].totalCrew, 2)
-        XCTAssertEqual(plan.totalCrew, 14)
+        XCTAssertEqual(plan.stations[0].assessment.workRest, .cycle(15, 45))
+        XCTAssertEqual(plan.stations[0].totalCrew, 8)
+        XCTAssertEqual(plan.stations[1].assessment.workRest, .noLimit)
+        XCTAssertEqual(plan.stations[1].totalCrew, 1)
+        XCTAssertEqual(plan.stations[2].assessment.workRest, .cycle(10, 50))
+        XCTAssertEqual(plan.stations[2].totalCrew, 6)
+        XCTAssertEqual(plan.totalCrew, 15)
     }
 }
 
