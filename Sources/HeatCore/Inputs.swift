@@ -1,11 +1,13 @@
-/// Work intensity categories from TB MED 507.
+/// Work intensity columns of TB MED 507 Table 3–2.
 public enum WorkIntensity: String, CaseIterable, Codable, Sendable {
-    /// About 250 W, e.g. walking on a hard surface, weapon maintenance, guard duty.
+    /// About 250 W, e.g. weapon maintenance, marksmanship training, drill and ceremony.
     case easy
-    /// About 425 W, e.g. patrolling, digging in loose soil.
+    /// About 425 W, e.g. patrolling with a 30 lb load, low and high crawl, digging a defensive position.
     case moderate
-    /// About 600 W, e.g. heavy decon work, carrying loads, digging in hard soil.
-    case hard
+    /// About 600 W, e.g. patrolling with a 45 lb load, four person litter carry, jogging at 4 mph.
+    case heavy
+    /// About 800 W, e.g. two person litter carry, moving under direct fire, obstacle course.
+    case veryHeavy
 }
 
 /// Mission Oriented Protective Posture level.
@@ -19,16 +21,14 @@ public enum MOPPLevel: Int, CaseIterable, Codable, Sendable {
 }
 
 /// What the soldier is wearing, which determines how much to add to the WBGT reading.
+///
+/// The 2022 edition has no body armor adjustment. Appendix B, paragraph B–3f says
+/// ballistic protection adds minimally to heat strain apart from its weight.
+/// The 2003 edition's +5 °F body armor rule was removed with it.
 public struct Clothing: Equatable, Codable, Sendable {
     public var mopp: MOPPLevel
-    public var bodyArmor: Bool
-    /// The body armor adjustment in TB MED 507 applies in humid climates.
-    /// Korean summers are humid, so this defaults to true.
-    public var humid: Bool
 
-    public init(mopp: MOPPLevel = .none, bodyArmor: Bool = false, humid: Bool = true) {
+    public init(mopp: MOPPLevel = .none) {
         self.mopp = mopp
-        self.bodyArmor = bodyArmor
-        self.humid = humid
     }
 }

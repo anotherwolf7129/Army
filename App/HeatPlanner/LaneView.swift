@@ -6,7 +6,7 @@ struct LaneView: View {
     @State private var wbgtC = 27.0
     @State private var mopp = MOPPLevel.mopp4
     @State private var stations: [Station] = [
-        Station(id: 1, label: "Station 1", positions: 2, intensity: .hard),
+        Station(id: 1, label: "Station 1", positions: 2, intensity: .heavy),
         Station(id: 2, label: "Station 2", positions: 2, intensity: .moderate),
         Station(id: 3, label: "Station 3", positions: 1, intensity: .easy),
     ]

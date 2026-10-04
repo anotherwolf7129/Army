@@ -12,7 +12,7 @@ public enum HeatCategory: Int, CaseIterable, Comparable, Sendable {
 
     public var flag: String {
         switch self {
-        case .one: return "1"
+        case .one: return "1 (white)"
         case .two: return "2 (green)"
         case .three: return "3 (yellow)"
         case .four: return "4 (red)"
@@ -21,7 +21,7 @@ public enum HeatCategory: Int, CaseIterable, Comparable, Sendable {
     }
 
     public func entry(for intensity: WorkIntensity) -> TableEntry {
-        // Every row in the table has all three intensities.
+        // Every row in the table has all four intensities.
         TBMed507.table[rawValue - 1][intensity]!
     }
 

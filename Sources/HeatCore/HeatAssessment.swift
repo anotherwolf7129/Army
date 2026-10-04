@@ -9,8 +9,9 @@ public enum PartialMOPPPolicy: String, CaseIterable, Codable, Sendable {
 public enum HeatWarning: Equatable, Sendable {
     /// MOPP 1 to 3 has no published adjustment. Carries the policy that was applied.
     case partialMOPPNoPublishedValue(PartialMOPPPolicy)
-    /// Body armor and MOPP adjustments were added together, which may overstate the load.
-    case stackedAdjustments
+    /// The protective clothing note names easy, moderate and heavy work only.
+    /// The moderate and heavy value was applied to very heavy work.
+    case veryHeavyAdjustmentAssumed
     /// The clothing adjustment moved the reading into a higher Korean stage.
     case koreanStageRaised(from: KoreanStage, to: KoreanStage)
     /// The adjusted reading is at or above the 중지 line.
@@ -73,10 +74,7 @@ public struct HeatPlanner: Sendable {
     public func adjustmentF(for clothing: Clothing, intensity: WorkIntensity) -> Double {
         var add = 0.0
         if usesMOPP4Adjustment(clothing.mopp) {
-            add += intensity == .easy ? TBMed507.mopp4EasyAddF : TBMed507.mopp4ModerateHardAddF
-        }
-        if clothing.bodyArmor && clothing.humid {
-            add += TBMed507.bodyArmorHumidAddF
+            add += intensity == .easy ? TBMed507.mopp4EasyAddF : TBMed507.mopp4ModerateHeavyAddF
         }
         return add
     }
@@ -97,8 +95,8 @@ public struct HeatPlanner: Sendable {
         if [MOPPLevel.mopp1, .mopp2, .mopp3].contains(clothing.mopp) {
             warnings.append(.partialMOPPNoPublishedValue(partialMOPPPolicy))
         }
-        if usesMOPP4Adjustment(clothing.mopp) && clothing.bodyArmor && clothing.humid {
-            warnings.append(.stackedAdjustments)
+        if usesMOPP4Adjustment(clothing.mopp) && input.intensity == .veryHeavy {
+            warnings.append(.veryHeavyAdjustmentAssumed)
         }
 
         let add = adjustmentF(for: clothing, intensity: input.intensity)
