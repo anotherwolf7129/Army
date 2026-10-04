@@ -38,6 +38,9 @@ brew install xcodegen            # once
 cd App && xcodegen && open HeatPlanner.xcodeproj
 ```
 
+In GitHub Codespaces, the dev container in `.devcontainer/` comes with Swift,
+so `swift test` works in a new codespace with no setup.
+
 To install on your own iPhone, pick your device in Xcode and sign with a free
 personal team.
 
