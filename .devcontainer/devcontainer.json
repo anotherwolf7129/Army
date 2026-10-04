@@ -1,0 +1,10 @@
+{
+  "name": "HeatCore (Swift)",
+  "image": "swift:5.10",
+  "postCreateCommand": "swift build",
+  "customizations": {
+    "vscode": {
+      "extensions": ["swiftlang.swift-vscode"]
+    }
+  }
+}
