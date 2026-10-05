@@ -39,7 +39,7 @@ jobs:
           MOPP: ${{ inputs.mopp }}
           STATIONS: ${{ inputs.stations }}
         run: |
-          set -o pipefail
+          set -eo pipefail
           heat="$(swift build -c release --show-bin-path)/heat"
           read -r -a stations <<< "$STATIONS"
           {
