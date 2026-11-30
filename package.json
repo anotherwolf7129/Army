@@ -1,10 +1,11 @@
 {
   "name": "source-tracking-simulator",
   "private": true,
-  "description": "Browser training toy that backtracks a hidden chemical release from detector reports.",
+  "description": "Estimates where a chemical release came from using detector reports, wind and terrain.",
   "scripts": {
     "start": "node scripts/serve.js 8000",
-    "test": "node --test"
+    "test": "node --test",
+    "validate": "node validation/sagebrush.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -11,8 +11,10 @@ weather. It is not there yet. See [ROADMAP.md](ROADMAP.md) for the steps and the
 validation it must pass first.
 
 > **Prototype, not yet validated.** Today it assumes flat ground, one steady wind
-> and one continuous release. Do not base real decisions on it. Real incidents
-> follow unit doctrine and approved systems.
+> and one continuous release. Against one real tracer trial it did well in
+> steady wind and failed in light wind under 2 m/s (see
+> [validation](validation/README.md)). Do not base real decisions on it. Real
+> incidents follow unit doctrine and approved systems.
 
 ## Ground rules
 
@@ -146,6 +148,9 @@ and the alarm level.
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
 | `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
+| `test/validation.test.js` | Fast checks on the field data file and its helpers |
+| `validation/sagebrush.mjs` | Scores the model and the estimate against Project Sagebrush Phase 1 (`npm run validate`) |
+| `validation/data/psb1.txt` | Compact copy of the NOAA tracer and weather data used |
 | `scripts/blog-copy.mjs` | Makes the blog's copy of the simulator |
 | `.github/workflows/blog-sync-reminder.yml` | Opens a reminder issue when the blog copy falls behind |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
@@ -180,7 +185,8 @@ and the release rate panel shows the median and 5 to 95% range.
 
 **Calibration on simulated data.** Over 30 random simulated scenarios with 10 scattered detectors, the 90%
 area held the true source 28 times (93%). The test suite repeats this with 20
-scenarios and fails below 75%. This checks the method against its own model only. Real field data is the next test (see ROADMAP.md).
+scenarios and fails below 75%. This checks the method against its own model only. The first real field data
+check, against Project Sagebrush Phase 1, is in [validation/README.md](validation/README.md).
 
 **First alarm.** In test mode the first report of each scenario is placed where the real plume
 reads at least three times the alarm level, and it is treated as confirmed, so it
