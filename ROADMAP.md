@@ -13,7 +13,8 @@ below ends with a check. Nothing is called practical until it passes step 5.
 * Grid Bayesian estimate of source position, release rate and wind error.
 * Incident mode for entering reports, test mode for checking against a hidden
   release, a next detector suggestion and a downwind hazard area.
-* Calibrated only against its own simulated releases.
+* Scored against real tracer data from Project Sagebrush Phase 1 (step 5, first
+  site). Good in steady wind, not yet good enough to drop the warning.
 
 ## 1. Real terrain (done, display only)
 
@@ -69,16 +70,37 @@ well as where.
 
 **Check.** The simulated test mode recovers start time as well as position.
 
-## 5. Validation against real field data
+## 5. Validation against real field data (started)
 
-Score the estimate against a public tracer trial built for exactly this problem.
-The FUSION Field Trial 2007 (FFT 07), run at Dugway Proving Ground, was designed
-to support the development of source term estimation algorithms. Its blind test
-cases were used to compare several algorithms. First confirm the data can be
-obtained. Publish the location error, release rate error and how often the 90%
-area held the true source.
+Score the estimate against public tracer trials and publish the location error,
+release rate error and how often the 90% area held the true source.
 
-**Gate.** Until this passes, the page keeps its "not yet validated" warning.
+**First site, done.** Project Sagebrush Phase 1 (NOAA, Idaho, 2013): five
+continuous SF6 releases on flat desert, sampled every 10 minutes on arcs from
+200 m to 3.2 km. Method and full results are in
+[validation/README.md](validation/README.md). In wind of 2 m/s or more:
+
+* Eight alarm detectors: median miss 325 m, the 90% area held the source in 94%
+  of 196 runs, median area 4 km².
+* Eight concentration readings: median miss 229 m, 87% held, 0.55 km².
+* Every sampler: median miss 229 m but only 76% held. Too confident.
+* The plume model reads about 2.8 times high at the peak for this near ground
+  release, with a spread of about a factor of e, wider than the 0.7 assumed.
+
+In wind under 2 m/s the estimate was 2 to 4 km off and confidently wrong.
+
+**Still to do.**
+
+* Warn in the page when the reported wind is under 2 m/s.
+* Stop the 90% area shrinking too far with many detectors, for example by
+  treating model error as shared between nearby detectors.
+* More sites: terrain, night, urban, puffs. Candidates with public data are
+  Project Sagebrush Phase 2 (light wind, day and night) and Prairie Grass. The
+  FUSION Field Trial 2007, built for source estimation, is only available by
+  request from Dugway and is not being pursued.
+
+**Gate.** Until steady and light wind both pass on more than one site, the page
+keeps its "not yet validated" warning.
 
 ## 6. Field use
 
