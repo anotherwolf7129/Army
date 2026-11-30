@@ -19,15 +19,18 @@ the next detector would help most.
 
 ## Running
 
-**In GitHub Codespaces.** Open a codespace on this repo. The dev container
-installs Node and starts the simulator, and a preview tab opens by itself. If it
-does not, open the **Ports** tab, find port 8000 (Simulator) and click the globe
-icon to open it in a browser tab. To start it again later, run `npm start` in the
-terminal.
+**Quickest: on your own computer.** Download the repo (Code, then Download ZIP),
+unzip it and double click `index.html`. It opens in your browser with nothing to
+install. This also works on a phone if you open the file from a files app.
 
-**On your own computer.** Download the repo (Code, then Download ZIP), unzip it
-and double click `index.html`. Nothing else is needed. With Node installed you can
-also run `npm start` and open http://localhost:8000.
+**In GitHub Codespaces.** Create a codespace on `main`. It uses GitHub's default
+image, which is already cached, so it starts in under a minute. The simulator
+starts by itself and a preview tab opens. If it does not, open the **Ports** tab
+and click the globe icon next to port 8000 (Simulator). To start it again later,
+run `npm start` in the terminal. An older codespace keeps its old setup, so make
+a new one.
+
+**With Node installed.** Run `npm start` and open http://localhost:8000.
 
 **Tests.**
 
@@ -39,22 +42,32 @@ They also run in GitHub Actions on every push.
 
 ## Using it
 
-1. Set the weather report. Stability follows from wind speed and sky by default.
-2. Pick the report type. **Detect / clear** is a yes or no at the alarm level.
-   **Reading** is a concentration in mg/m³.
-3. Every scenario opens with a **first alarm**, a confirmed detection somewhere
-   inside the real plume. That is where tracking starts.
-4. Click the map to place detectors, or drop six at random. Click a detector to
-   remove it. Switch to **I enter it** to type in your own reports.
-5. Follow or beat the hint. Rings marked Try 1 to 3 show where one more report
-   would narrow down the source the most. **Place at best spot** drops a detector
-   on Try 1. The goal is a 90% area under 1 km² with as few detectors as possible.
-6. Read the result. Solid and dashed lines enclose 50% and 90% of the
-   probability. The cross is the single most likely cell.
-7. Press **Reveal truth** to see the real source, its plume at the alarm level and
-   how far off the estimate was.
-8. Turn on **Downwind hazard area** to see where the concentration likely passes
-   the hazard level, given everything still uncertain about the source.
+The blue box above the map always says what just happened and what to do next.
+
+1. **The first alarm.** A detector near the hidden leak has gone off (red dot).
+   The leak must be upwind of it.
+2. **The blue shading** is where the leak could be. Darker blue means more likely.
+   The solid outline holds half the chance and the dashed outline holds 9 in 10.
+   The area inside the dashed outline is your **search area**.
+3. **Place detectors.** Click the map, or press **Place detector at best ring**.
+   Dashed rings mark the three spots that would shrink the search area the most.
+   Red dots alarmed, white dots stayed quiet. Click a detector to remove it.
+4. **Win.** Get the search area under 1 km² with as few detectors as you can.
+5. **Reveal answer** shows the real leak (star), its real cloud (orange line) and
+   how far your best guess (X) was.
+
+**What detectors report.** *Alarm or no alarm* works like a smoke alarm and only
+says yes or no. *Exact reading* gives the amount of chemical in the air in mg per
+m³, which finds the leak much faster.
+
+**Weather.** Wind direction is where the wind comes from, so 250 means a wind
+from the west-southwest blowing toward the east-northeast. The sky setting decides
+how quickly the cloud spreads sideways. Sunny days spread it wide, clear nights
+keep it narrow.
+
+**Advanced settings** holds air stability, city or open ground, how much to trust
+the wind report, the hidden leak's size and height, the alarm level, typing in
+your own reports, random detectors and the danger zone shading.
 
 Changing the weather or the release rate replays the simulated reports from the
 same hidden release, so the reports always match the controls.

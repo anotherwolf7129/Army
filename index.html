@@ -59,7 +59,7 @@
     padding: 16px 24px 32px;
     align-items: start;
   }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } main > div:last-child { order: -1; } }
   .panel {
     background: var(--surface-1);
     border: 1px solid var(--border);
@@ -87,6 +87,16 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:hover { filter: brightness(0.97); }
   .hint { color: var(--text-secondary); font-size: 12px; margin: 6px 0 0; }
+  .panel h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 650; }
+  .steps { margin: 0; padding-left: 20px; }
+  .steps li { margin: 4px 0; }
+  details summary { font-weight: 600; }
+  .guide {
+    max-width: 760px; margin-bottom: 10px; padding: 10px 14px; border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface-1));
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+    font-size: 15px;
+  }
   .hint.warn { color: var(--critical); }
   .mapwrap { position: relative; width: 100%; max-width: 760px; }
   canvas#map { width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-1); cursor: crosshair; }
@@ -119,111 +129,124 @@
 <body>
 <header>
   <h1>Source Tracking Simulator</h1>
-  <p>A hidden chemical release sits somewhere on an 8 × 8 km map, and one detector has just alarmed. Click the map to place more detectors. Each one sends back a report, and the map updates with where the release most likely came from.</p>
+  <p>Find a hidden chemical leak on an 8 × 8 km map using as few detectors as you can.</p>
 </header>
 <div class="banner">Training toy with synthetic data. Flat ground, steady wind, one continuous ground level release. Never use it for a real incident or with real unit locations.</div>
 
 <main>
   <div>
     <section class="panel">
-      <h2>Weather report</h2>
-      <label class="row"><span>Wind from <small>degrees, 0 = north</small></span><input id="windFrom" type="number" min="0" max="359" step="5" value="250"></label>
-      <label class="row"><span>Wind speed <small>m/s</small></span><input id="windSpeed" type="number" min="1" max="15" step="0.5" value="3"></label>
-      <label class="row"><span>Sky</span>
+      <h2>How to play</h2>
+      <ol class="steps">
+        <li>A chemical leak is hidden somewhere on the map. One detector near it has gone off (the red dot).</li>
+        <li>The <b>blue shading</b> is where the leak could be. Darker blue means more likely.</li>
+        <li>Click the map to place another detector. The dashed rings show the most useful spots.</li>
+        <li>Each new report shrinks the blue area. Get the dashed outline under 1 km², then press <b>Reveal answer</b>.</li>
+      </ol>
+    </section>
+
+    <section class="panel">
+      <h2>Play</h2>
+      <div class="buttons">
+        <button id="placeBest" class="primary">Place detector at best ring</button>
+        <button id="reveal">Reveal answer</button>
+      </div>
+      <div class="buttons">
+        <button id="newScenario">New hidden leak</button>
+        <button id="undo">Undo</button>
+        <button id="clear">Remove my detectors</button>
+      </div>
+      <p class="hint" id="seedHint"></p>
+      <h3>What detectors report</h3>
+      <div class="seg" role="radiogroup" aria-label="Report type">
+        <label><input type="radio" name="kind" value="binary" checked> Alarm or no alarm</label>
+        <label><input type="radio" name="kind" value="reading"> Exact reading</label>
+      </div>
+      <p class="hint" id="kindHint"></p>
+      <label class="check"><input id="showHint" type="checkbox" checked> Show suggested spots (dashed rings)</label>
+    </section>
+
+    <section class="panel">
+      <h2>Weather</h2>
+      <label class="row"><span>Wind comes from <small id="windWords">degrees, 0 = north, 90 = east</small></span><input id="windFrom" type="number" min="0" max="359" step="5" value="250"></label>
+      <label class="row"><span>Wind speed <small>metres per second</small></span><input id="windSpeed" type="number" min="1" max="15" step="0.5" value="3"></label>
+      <label class="row"><span>Sky <small>sets how fast the cloud spreads</small></span>
         <select id="sky">
           <option value="strong">Day, strong sun</option>
-          <option value="moderate" selected>Day, moderate sun</option>
+          <option value="moderate" selected>Day, some sun</option>
           <option value="slight">Day, weak sun</option>
           <option value="overcast">Heavy overcast</option>
           <option value="nightCloudy">Night, cloudy</option>
           <option value="nightClear">Night, clear</option>
         </select></label>
-      <label class="row"><span>Stability <small id="stabHint"></small></span><select id="stability"></select></label>
-      <label class="check"><input id="autoStab" type="checkbox" checked> Set stability from wind and sky</label>
-      <label class="row"><span>Ground</span>
-        <select id="terrain"><option value="open">Open country</option><option value="urban">Urban</option></select></label>
-      <label class="row"><span>Wind report error <small>± degrees, 1σ</small></span><input id="windDirSigma" type="number" min="0" max="30" step="1" value="10"></label>
+      <p class="hint">Changing the weather replays every report from the same hidden leak.</p>
     </section>
 
     <section class="panel">
-      <h2>Hidden release</h2>
-      <label class="row"><span>Release rate <small>g/s</small></span><input id="trueQ" type="number" min="1" max="5000" step="10" value="200"></label>
-      <label class="row"><span>Release height <small>m</small></span><input id="releaseHeight" type="number" min="0" max="50" step="1" value="0"></label>
-      <div class="buttons">
-        <button id="newScenario" class="primary">New hidden release</button>
-        <button id="reveal">Reveal truth</button>
-      </div>
-      <p class="hint" id="seedHint"></p>
-    </section>
+      <details>
+        <summary>Advanced settings</summary>
+        <h3>Air and ground</h3>
+        <label class="row"><span>Air stability <small id="stabHint"></small></span><select id="stability"></select></label>
+        <label class="check"><input id="autoStab" type="checkbox" checked> Work it out from wind and sky</label>
+        <label class="row"><span>Ground <small>cities mix the air more</small></span>
+          <select id="terrain"><option value="open">Open country</option><option value="urban">City</option></select></label>
+        <label class="row"><span>Wind report accuracy <small>typical error, degrees</small></span><input id="windDirSigma" type="number" min="0" max="30" step="1" value="10"></label>
 
-    <section class="panel">
-      <h2>Detector reports</h2>
-      <div class="seg" role="radiogroup" aria-label="Report type">
-        <label><input type="radio" name="kind" value="binary" checked> Detect / clear</label>
-        <label><input type="radio" name="kind" value="reading"> Reading</label>
-      </div>
-      <label class="row"><span>Alarm level <small>mg/m³</small></span><input id="threshold" type="number" min="0.001" step="0.05" value="0.1"></label>
-      <div class="seg" role="radiogroup" aria-label="Report source">
-        <label><input type="radio" name="source" value="sim" checked> Simulated</label>
-        <label><input type="radio" name="source" value="manual"> I enter it</label>
-      </div>
-      <div id="manualBox" hidden>
-        <label class="row" id="manualReadingRow"><span>Reading <small>mg/m³</small></span><input id="manualValue" type="number" min="0" step="0.01" value="0.5"></label>
-        <label class="check" id="manualBinaryRow"><input id="manualDetected" type="checkbox" checked> Detected</label>
-        <p class="hint">Set the value, then click the map where the report came from.</p>
-      </div>
-      <div class="buttons">
-        <button id="randomDetectors">Drop 6 random detectors</button>
-        <button id="undo">Undo</button>
-        <button id="clear">Clear</button>
-      </div>
-      <p class="hint">Click the map to add a detector. Click an existing one to remove it.</p>
-    </section>
+        <h3>Hidden leak</h3>
+        <label class="row"><span>Leak size <small>grams per second</small></span><input id="trueQ" type="number" min="1" max="5000" step="10" value="200"></label>
+        <label class="row"><span>Leak height <small>metres above ground</small></span><input id="releaseHeight" type="number" min="0" max="50" step="1" value="0"></label>
 
-    <section class="panel">
-      <h2>Next detector</h2>
-      <label class="check"><input id="showHint" type="checkbox" checked> Suggest where to look next</label>
-      <div class="buttons"><button id="placeBest">Place at best spot</button></div>
-      <p class="hint">Rings mark the three spots where one more report would narrow down the source the most. Try to get the 90% area under 1 km² with as few detectors as you can, then compare with the hint.</p>
-    </section>
+        <h3>Detectors</h3>
+        <label class="row"><span>Alarm level <small>mg per m³ of air</small></span><input id="threshold" type="number" min="0.001" step="0.05" value="0.1"></label>
+        <div class="seg" role="radiogroup" aria-label="Report source">
+          <label><input type="radio" name="source" value="sim" checked> Simulated</label>
+          <label><input type="radio" name="source" value="manual"> I type reports</label>
+        </div>
+        <div id="manualBox" hidden>
+          <label class="row" id="manualReadingRow"><span>Reading <small>mg per m³</small></span><input id="manualValue" type="number" min="0" step="0.01" value="0.5"></label>
+          <label class="check" id="manualBinaryRow"><input id="manualDetected" type="checkbox" checked> Alarm went off</label>
+          <p class="hint">Set the value, then click the map where the report came from.</p>
+        </div>
+        <div class="buttons"><button id="randomDetectors">Drop 6 random detectors</button></div>
 
-    <section class="panel">
-      <h2>Display</h2>
-      <label class="check"><input id="showHazard" type="checkbox"> Downwind hazard area</label>
-      <label class="row"><span>Hazard level <small>mg/m³</small></span><input id="hazardLevel" type="number" min="0.001" step="0.05" value="0.5"></label>
-      <p class="hint">Shades where the predicted concentration passes the hazard level in at least 10% of likely scenarios.</p>
+        <h3>Danger zone</h3>
+        <label class="check"><input id="showHazard" type="checkbox"> Shade where the cloud is likely dangerous</label>
+        <label class="row"><span>Danger level <small>mg per m³</small></span><input id="hazardLevel" type="number" min="0.001" step="0.05" value="0.5"></label>
+        <p class="hint">Orange shading marks places where at least 1 in 10 of the likely leaks would push the air above the danger level.</p>
+      </details>
     </section>
   </div>
 
   <div>
+    <div class="guide" id="guide" role="status"></div>
     <div class="mapwrap">
       <canvas id="map" width="760" height="760" aria-label="Map of likely source locations"></canvas>
       <div class="tooltip" id="tip"></div>
     </div>
     <div class="legend" id="legend">
-      <span><span class="sw ramp"></span>Likely source (stronger = more likely)</span>
-      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2"/></svg>50% region</span>
-      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>90% region</span>
-      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="var(--critical)" stroke="var(--surface-1)" stroke-width="2"/></svg>Detected</span>
-      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--neutral-mark)" stroke-width="2"/></svg>Clear</span>
-      <span><svg width="14" height="14"><path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" stroke-width="2"/></svg>Best estimate</span>
-      <span id="legendHint"><svg width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>Suggested next spot</span>
-      <span id="legendHazard" hidden><span class="sw" style="background:var(--hazard);opacity:.55"></span>Hazard area</span>
-      <span id="legendTruth" hidden><svg width="14" height="14"><path d="M7 1 L8.8 5.2 L13.3 5.5 L9.8 8.4 L10.9 12.8 L7 10.4 L3.1 12.8 L4.2 8.4 L0.7 5.5 L5.2 5.2 Z" fill="currentColor"/></svg>True source and plume</span>
+      <span><span class="sw ramp"></span>Where the leak could be (darker = more likely)</span>
+      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2"/></svg>Half the chance is inside</span>
+      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>9 in 10 chance inside (search area)</span>
+      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="var(--critical)" stroke="var(--surface-1)" stroke-width="2"/></svg>Detector alarmed</span>
+      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--neutral-mark)" stroke-width="2"/></svg>Detector stayed quiet</span>
+      <span><svg width="14" height="14"><path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" stroke-width="2"/></svg>Best guess</span>
+      <span id="legendHint"><svg width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>Suggested next detector</span>
+      <span id="legendHazard" hidden><span class="sw" style="background:var(--hazard);opacity:.55"></span>Likely dangerous air</span>
+      <span id="legendTruth" hidden><svg width="14" height="14"><path d="M7 1 L8.8 5.2 L13.3 5.5 L9.8 8.4 L10.9 12.8 L7 10.4 L3.1 12.8 L4.2 8.4 L0.7 5.5 L5.2 5.2 Z" fill="currentColor"/></svg>Real leak, orange line = its real cloud</span>
     </div>
     <div class="status" id="status"></div>
 
     <div class="stats">
-      <div class="stat"><div class="k">Best estimate</div><div class="v" id="sBest">–</div><div class="s" id="sBestSub"></div></div>
-      <div class="stat"><div class="k">90% search area</div><div class="v" id="sArea">–</div><div class="s" id="sAreaSub"></div></div>
-      <div class="stat"><div class="k">Release rate</div><div class="v" id="sQ">–</div><div class="s" id="sQSub"></div></div>
-      <div class="stat" id="truthStat" hidden><div class="k">Against the truth</div><div class="v" id="sErr">–</div><div class="s" id="sErrSub"></div></div>
+      <div class="stat"><div class="k">Best guess for the leak</div><div class="v" id="sBest">–</div><div class="s" id="sBestSub"></div></div>
+      <div class="stat"><div class="k">Search area</div><div class="v" id="sArea">–</div><div class="s" id="sAreaSub"></div></div>
+      <div class="stat"><div class="k">Leak size</div><div class="v" id="sQ">–</div><div class="s" id="sQSub"></div></div>
+      <div class="stat" id="truthStat" hidden><div class="k">How close you got</div><div class="v" id="sErr">–</div><div class="s" id="sErrSub"></div></div>
     </div>
 
     <section class="panel" style="margin-top:14px; max-width:760px">
       <h2>Reports</h2>
       <table>
-        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Report</th><th>Source</th><th></th></tr></thead>
+        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Report</th><th>Type</th><th></th></tr></thead>
         <tbody id="reportRows"><tr><td colspan="6" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
       </table>
     </section>
@@ -307,10 +330,10 @@
   function newScenario(seed) {
     state.seed = seed;
     const rng = P.mulberry32(seed);
-    state.scenario = P.makeScenario({ domain: DOMAIN, met: met(), q: num('trueQ', 200), rng });
+    state.scenario = P.makeScenario({ domain: DOMAIN, met: met(), q: num('trueQ', 200), rng, margin: 0.25 });
     state.reveal = false;
-    $('reveal').textContent = 'Reveal truth';
-    $('seedHint').textContent = 'Scenario #' + seed + '. Same number, same hidden release.';
+    $('reveal').textContent = 'Reveal answer';
+    $('seedHint').textContent = 'Leak #' + seed + '. Each number always hides the leak in the same place.';
     // Every incident starts with one alarm somewhere inside the real plume.
     state.reports = [{ first: true, kind: radio('kind'), origin: 'sim', threshold: Math.max(1e-4, num('threshold', 0.1)), seed: seed * 7919 + 3 }];
     regenerate();
@@ -395,6 +418,7 @@
       : 'No reports yet. Click the map or drop random detectors to start.';
     draw();
     renderStats();
+    updateGuide();
   }
 
   // ---- drawing ------------------------------------------------------------------
@@ -669,18 +693,18 @@
 
     drawWindArrow(W, dpr, m);
 
-    // Scale bar
+
+
+    // km labels along the bottom and left edges
+    ctx.font = `${10 * dpr}px system-ui, sans-serif`;
     ctx.fillStyle = css('--text-secondary');
-    ctx.strokeStyle = css('--text-secondary');
-    ctx.lineWidth = 2 * dpr;
-    const sb = (2000 / DOMAIN) * W;
-    ctx.beginPath();
-    ctx.moveTo(14 * dpr, W - 16 * dpr);
-    ctx.lineTo(14 * dpr + sb, W - 16 * dpr);
-    ctx.stroke();
-    ctx.font = `${11 * dpr}px system-ui, sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillText('2 km', 14 * dpr, W - 22 * dpr);
+    for (let k = 1; k < 8; k++) {
+      const p = (k / 8) * W;
+      ctx.textAlign = 'center';
+      ctx.fillText(k + ' km', p, W - 4 * dpr);
+      ctx.textAlign = 'left';
+      ctx.fillText(k + ' km', 4 * dpr, W - p + 3 * dpr);
+    }
 
     $('legendHazard').hidden = !state.hazard;
     $('legendTruth').hidden = !state.reveal;
@@ -691,7 +715,7 @@
 
   function fmtC(v) {
     if (v === 0) return '0';
-    if (v < 0.01) return v.toExponential(0);
+    if (v < 0.01) return 'under 0.01';
     if (v < 1) return v.toFixed(2);
     if (v < 100) return v.toFixed(1);
     return Math.round(v).toString();
@@ -701,6 +725,43 @@
   }
   const km = (m) => (m / 1000).toFixed(2);
 
+  function updateGuide() {
+    const g = $('guide');
+    const res = state.result;
+    if (!res) {
+      g.textContent = 'Click the map to place a detector.';
+      return;
+    }
+    if (state.reveal) {
+      const s = state.scenario.source;
+      const err = Math.round(Math.hypot(res.best.x - s.x, res.best.y - s.y));
+      const n = res.n;
+      const c = Math.min(n - 1, Math.floor(s.y / res.cell)) * n + Math.min(n - 1, Math.floor(s.x / res.cell));
+      const inside = res.posterior[c] >= res.levels[0.9].threshold;
+      g.textContent = `The star is the real leak and the orange line is its real cloud. Your best guess was ${err} m away. ` +
+        (inside ? 'The leak was inside your search area.' : 'The leak was outside your search area, which happens about 1 time in 10.') +
+        ' Press New hidden leak to play again.';
+      return;
+    }
+    const mine = state.reports.filter((r) => !r.first);
+    const area = res.levels[0.9].areaKm2;
+    const toward = compass(met().windFrom + 180);
+    if (!mine.length) {
+      g.textContent = `A detector just alarmed at the red dot. The wind blows toward the ${toward}, so the leak must be upwind of it, somewhere in the blue area. Click a dashed ring to place your next detector.`;
+      return;
+    }
+    if (area < 1) {
+      g.textContent = `Found it. The search area is ${area.toFixed(1)} km² after ${mine.length} detector${mine.length === 1 ? '' : 's'}. Press Reveal answer to check.`;
+      return;
+    }
+    const last = mine[mine.length - 1];
+    const idx = state.reports.indexOf(last) + 1;
+    let said;
+    if (last.kind === 'reading') said = `Detector ${idx} read ${fmtC(last.value)} mg/m³${last.value >= last.threshold ? ', so the cloud passes there.' : ', so little or none of the cloud passes there.'}`;
+    else said = last.detected ? `Detector ${idx} alarmed, so the cloud passes there.` : `Detector ${idx} stayed quiet, so the cloud probably does not pass there.`;
+    g.textContent = `${said} The search area is now ${area.toFixed(1)} km². Place another detector, ideally on a dashed ring.`;
+  }
+
   function renderStats() {
     const res = state.result;
     $('truthStat').hidden = !(state.reveal && res);
@@ -709,14 +770,15 @@
       for (const id of ['sBestSub', 'sAreaSub', 'sQSub']) $(id).textContent = '';
       return;
     }
-    $('sBest').textContent = `${km(res.best.x)} E, ${km(res.best.y)} N`;
-    $('sBestSub').textContent = 'km from the map corner';
+    $('sBest').textContent = `${(res.best.x / 1000).toFixed(1)} km E, ${(res.best.y / 1000).toFixed(1)} km N`;
+    $('sBestSub').textContent = 'east and north of the bottom left corner. Marked X on the map.';
     $('sArea').textContent = res.levels[0.9].areaKm2.toFixed(1) + ' km²';
+    $('sArea').title = 'Inside the dashed outline. 9 times in 10 the leak is in there.';
     const used = state.reports.filter((r) => !r.first).length;
     const goal = res.levels[0.9].areaKm2 < 1;
-    $('sAreaSub').textContent = `${goal ? 'Under 1 km² with' : 'Goal under 1 km². So far'} ${used} detector${used === 1 ? '' : 's'}`;
-    $('sQ').textContent = fmtQ(res.q.median) + ' g/s';
-    $('sQSub').textContent = `90% range ${fmtQ(res.q.p05)} to ${fmtQ(res.q.p95)}`;
+    $('sAreaSub').textContent = `Inside the dashed outline. ${goal ? 'Goal reached with' : 'Goal is under 1 km². Detectors used'}: ${used}`;
+    $('sQ').textContent = 'about ' + fmtQ(res.q.median) + ' g/s';
+    $('sQSub').textContent = `grams per second. Likely between ${fmtQ(res.q.p05)} and ${fmtQ(res.q.p95)}`;
     if (state.reveal) {
       const s = state.scenario.source;
       const err = Math.hypot(res.best.x - s.x, res.best.y - s.y);
@@ -724,8 +786,8 @@
       const ix = Math.min(n - 1, Math.floor(s.x / res.cell));
       const iy = Math.min(n - 1, Math.floor(s.y / res.cell));
       const inside = res.posterior[iy * n + ix] >= res.levels[0.9].threshold;
-      $('sErr').textContent = `${Math.round(err)} m off`;
-      $('sErrSub').textContent = `${inside ? 'Inside' : 'Outside'} the 90% area. True rate ${fmtQ(s.q)} g/s, true wind ${Math.round(((met().windFrom + state.scenario.windOffset) % 360 + 360) % 360)}°.`;
+      $('sErr').textContent = `${Math.round(err)} m away`;
+      $('sErrSub').textContent = `The real leak was ${inside ? 'inside' : 'outside'} your search area. Real size ${fmtQ(s.q)} g/s. Real wind from ${Math.round(((met().windFrom + state.scenario.windOffset) % 360 + 360) % 360)}°.`;
     }
   }
 
@@ -738,8 +800,8 @@
     }
     state.reports.forEach((r, i) => {
       const tr = document.createElement('tr');
-      const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? 'Detected' : 'Clear';
-      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
+      const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? 'Alarm' : 'Quiet';
+      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Typed in' : 'Placed'}</td><td><button data-i="${i}">Remove</button></td>`;
       tb.appendChild(tr);
     });
     tb.querySelectorAll('button').forEach((b) =>
@@ -787,14 +849,14 @@
     const i = nearestReport(w);
     if (i >= 0) {
       const r = state.reports[i];
-      lines.push(`Report ${i + 1}: ${r.kind === 'reading' ? fmtC(r.value) + ' mg/m³' : r.detected ? 'detected' : 'clear'} (${r.origin === 'manual' ? 'entered' : 'simulated'})`);
+      lines.push(`Detector ${i + 1}: ${r.kind === 'reading' ? fmtC(r.value) + ' mg/m³' : r.detected ? 'alarm went off' : 'stayed quiet'}`);
       lines.push('Click to remove');
     } else if (state.result) {
       const res = state.result;
       const ix = Math.min(res.n - 1, Math.max(0, Math.floor(w.x / res.cell)));
       const iy = Math.min(res.n - 1, Math.max(0, Math.floor(w.y / res.cell)));
       const p = res.posterior[iy * res.n + ix];
-      lines.push(`Chance the source is in this ${res.cell} m cell: ${(p * 100).toFixed(p < 0.001 ? 3 : 1)}%`);
+      lines.push(`Chance the leak is in this ${res.cell} m square: ${p < 0.001 ? 'under 0.1' : (p * 100).toFixed(1)}%`);
       if (state.hazard) lines.push(`Hazard chance here: ${Math.round(state.hazard[iy * res.n + ix] * 100)}%`);
       if (state.hint && state.hint.picks.length) {
         const h = state.hint;
@@ -802,7 +864,7 @@
         const gy = Math.min(h.grid - 1, Math.max(0, Math.floor(w.y / h.step)));
         const best = h.picks[0].info;
         const val = best > 0 ? Math.round((h.info[gy * h.grid + gx] / best) * 100) : 0;
-        lines.push(`A detector here is worth ${val}% of the best spot`);
+        lines.push(`A detector here would be ${val}% as useful as the best ring`);
       }
       lines.push('Click to add a detector');
     } else {
@@ -820,7 +882,7 @@
   // ---- wiring ---------------------------------------------------------------------
 
   for (const id of ['windFrom', 'windSpeed', 'sky', 'terrain', 'releaseHeight', 'trueQ', 'stability']) {
-    $(id).addEventListener('change', () => { syncStability(); regenerate(); });
+    $(id).addEventListener('change', () => { syncStability(); updateWindWords(); regenerate(); });
   }
   $('autoStab').addEventListener('change', () => { syncStability(); regenerate(); });
   $('windDirSigma').addEventListener('change', () => {
@@ -830,9 +892,10 @@
   $('newScenario').addEventListener('click', () => newScenario(state.seed + 1));
   $('reveal').addEventListener('click', () => {
     state.reveal = !state.reveal;
-    $('reveal').textContent = state.reveal ? 'Hide truth' : 'Reveal truth';
+    $('reveal').textContent = state.reveal ? 'Hide answer' : 'Reveal answer';
     draw();
     renderStats();
+    updateGuide();
   });
   $('randomDetectors').addEventListener('click', () => {
     const rng = P.mulberry32((Math.random() * 2 ** 31) | 0);
@@ -866,7 +929,20 @@
   $('hazardLevel').addEventListener('change', schedule);
   $('threshold').addEventListener('change', () => { if (state.reveal) draw(); });
 
+  const COMPASS = ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'];
+  function compass(deg) {
+    return COMPASS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  }
+  function updateWindWords() {
+    const d = met().windFrom;
+    $('windWords').textContent = `from the ${compass(d)}, blowing toward the ${compass(d + 180)}`;
+  }
+
   function updateManualBox() {
+    $('kindHint').textContent =
+      radio('kind') === 'reading'
+        ? 'Each detector tells you how much chemical is in the air, in mg per m³. More detail, so the leak is found faster.'
+        : 'Each detector only says whether its alarm went off, like a smoke alarm. Harder, and closer to a simple field detector.';
     const manual = radio('source') === 'manual';
     $('manualBox').hidden = !manual;
     const reading = radio('kind') === 'reading';
@@ -880,6 +956,7 @@
 
   syncStability();
   updateManualBox();
+  updateWindWords();
   newScenario(1);
 })();
 </script>
