@@ -91,7 +91,7 @@ In wind under 2 m/s the estimate was 2 to 4 km off and confidently wrong.
 
 **Still to do.**
 
-* Warn in the page when the reported wind is under 2 m/s.
+* Warn in the page when the reported wind is under 2 m/s. Done.
 * Stop the 90% area shrinking too far with many detectors, for example by
   treating model error as shared between nearby detectors.
 * More sites: terrain, night, urban, puffs. Candidates with public data are

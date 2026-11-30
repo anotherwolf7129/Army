@@ -228,3 +228,9 @@ test('A confirmed alarm rules out the false alarm explanation', () => {
   assert.ok(r1.posterior[downwind] > 0, 'unconfirmed alarm leaves some weight everywhere');
   assert.ok(r2.posterior[downwind] < r1.posterior[downwind] / 100, 'confirmed alarm removes it');
 });
+
+test('light wind threshold matches the field validation', () => {
+  // validation/README.md: below 2 m/s the estimate failed against Project Sagebrush.
+  assert.equal(P.LIGHT_WIND, 2);
+  assert.ok(P.LIGHT_WIND > P.MIN_WIND);
+});
