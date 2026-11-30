@@ -53,6 +53,26 @@ npm test
 
 They also run in GitHub Actions on every push.
 
+## Keeping the blog in sync
+
+The blog at anotherwolf7129/website serves its own copy of the simulator at
+`/projects/source-tracking/play`. It does not update by itself.
+
+* Whenever a simulator file (`index.html`, `plume-core.js`, `terrain.js`,
+  `wind.js`) changes on `main`, the **blog sync reminder** workflow opens an issue
+  labelled `blog-sync`, or adds a comment to the one already open, listing the
+  changes.
+* To update the blog, run this from a clone of this repo next to a clone of the
+  website repo, then open a pull request on the website repo:
+
+  ```sh
+  node scripts/blog-copy.mjs ../website/public/projects/source-tracking
+  ```
+
+  It copies the scripts and writes `play.html` with the blog's colours, a link
+  back to the write-up, absolute script paths and the commit it came from.
+* Close the `blog-sync` issue once the website pull request is merged.
+
 ## Using it
 
 The blue box above the map always says what the reports show so far and what to
@@ -126,6 +146,8 @@ and the alarm level.
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
 | `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
+| `scripts/blog-copy.mjs` | Makes the blog's copy of the simulator |
+| `.github/workflows/blog-sync-reminder.yml` | Opens a reminder issue when the blog copy falls behind |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
 
 **Forward model.** A steady Gaussian plume with full ground reflection.
