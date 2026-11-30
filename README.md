@@ -1,20 +1,27 @@
 # Source Tracking Simulator
 
-A browser training toy. A hidden chemical release sits somewhere on an 8 × 8 km
-map and one detector has just alarmed. You place more detectors, each one sends
-back a report, and the map shows where the release most likely came from, how big
-the search area is and how strong the release probably was. A hint shows where
-the next detector would help most.
+Estimates where a chemical release came from, using detector reports and the
+weather. You enter what each detector reported and where it is. The page shows
+the most likely source, a search area that should hold the source 9 times in 10,
+the likely release rate, where the next report would help most, and where the
+air downwind is likely above a hazard level.
 
-> **This is a training toy with synthetic data.** It assumes flat ground, steady
-> wind and one continuous release at ground level. It must never guide a real
-> incident. Real hazard prediction follows unit doctrine and its approved tools.
+The goal is a practical decision support tool that runs on real terrain and real
+weather. It is not there yet. See [ROADMAP.md](ROADMAP.md) for the steps and the
+validation it must pass first.
+
+> **Prototype, not yet validated.** Today it assumes flat ground, one steady wind
+> and one continuous release. Do not base real decisions on it. Real incidents
+> follow unit doctrine and approved systems.
 
 ## Ground rules
 
-* Synthetic scenarios only. The map is an abstract grid in metres.
-* Never enter real unit names, locations, detector positions, report formats or
-  procedures in the page, this repo or any chat.
+* Public data only. Public formulas, public elevation and weather data, and
+  public field trial data for validation.
+* Never put real unit names, locations, detector positions, report formats or
+  procedures in this repo, the hosted page or any chat. An operational setup
+  with real locations belongs offline, outside this repo, and only after review
+  through the chain of command.
 * No network, no accounts, no storage. Everything runs in the page.
 
 ## Running
@@ -48,35 +55,37 @@ They also run in GitHub Actions on every push.
 
 ## Using it
 
-The blue box above the map always says what just happened and what to do next.
+The blue box above the map always says what the reports show so far and what to
+do next.
 
-1. **The first alarm.** A detector near the hidden leak has gone off (red dot).
-   The leak must be upwind of it.
-2. **The blue shading** is where the leak could be. Darker blue means more likely.
-   The solid outline holds half the chance and the dashed outline holds 9 in 10.
-   The area inside the dashed outline is your **search area**.
-3. **Place detectors.** Click the map, or press **Place detector at best ring**.
-   Dashed rings mark the three spots that would shrink the search area the most.
-   Red dots alarmed, white dots stayed quiet. Click a detector to remove it.
-4. **Win.** Get the search area under 1 km² with as few detectors as you can.
-5. **Reveal answer** shows the real leak (star), its real cloud (orange line) and
-   how far your best guess (X) was.
+**Incident mode** (the default) is for entering reports.
 
-**What detectors report.** *Alarm or no alarm* works like a smoke alarm and only
-says yes or no. *Exact reading* gives the amount of chemical in the air in mg per
-m³, which finds the leak much faster.
+1. Choose the report type. *Alarm or no alarm* is a yes or no at the alarm level
+   set under Advanced settings. *Concentration reading* is an amount in mg per m³.
+2. Enter what the detector reported. Tick *Alarm confirmed* when an alarm has
+   been checked. That rules out a false alarm, which keeps the search area from
+   spreading over the whole map when later reports are quiet.
+3. Enter its position in km east and north of the map's bottom left corner, or
+   click it on the map. Click a report on the map to remove it.
+4. Set the weather at the time of the reports. Wind direction is where the wind
+   comes from, so 250 means a wind from the west-southwest. The sky setting
+   decides how quickly the cloud spreads sideways.
+5. Read the result. The blue shading is where the source could be, darker is
+   more likely. The solid outline holds half the chance and the dashed outline
+   holds 9 chances in 10. The X is the most likely source.
+6. To decide where the next report should come from, look at the dashed rings.
+   **Fill in the top suggestion** puts the best one into the position boxes.
+7. Tick **Downwind hazard** to shade where the air is likely above a hazard level,
+   given everything still uncertain about the source.
 
-**Weather.** Wind direction is where the wind comes from, so 250 means a wind
-from the west-southwest blowing toward the east-northeast. The sky setting decides
-how quickly the cloud spreads sideways. Sunny days spread it wide, clear nights
-keep it narrow.
+**Test mode** hides a release on the map and simulates every report from it, so
+the method can be checked against a known answer. It opens with one confirmed
+alarm inside the true cloud. Add detectors by clicking or with the top
+suggestion, then **Reveal true source** to see the true source, its true cloud
+and how far off the estimate was.
 
 **Advanced settings** holds air stability, city or open ground, how much to trust
-the wind report, the hidden leak's size and height, the alarm level, typing in
-your own reports, random detectors and the danger zone shading.
-
-Changing the weather or the release rate replays the simulated reports from the
-same hidden release, so the reports always match the controls.
+the wind report, the assumed release height and the alarm level.
 
 ## How it works
 
@@ -115,11 +124,11 @@ concentrations match the reports.
 The scores are turned into probabilities. The map shows the total for each cell,
 and the release rate panel shows the median and 5 to 95% range.
 
-**Calibration.** Over 30 random scenarios with 10 scattered detectors, the 90%
+**Calibration on simulated data.** Over 30 random simulated scenarios with 10 scattered detectors, the 90%
 area held the true source 28 times (93%). The test suite repeats this with 20
-scenarios and fails below 75%.
+scenarios and fails below 75%. This checks the method against its own model only. Real field data is the next test (see ROADMAP.md).
 
-**First alarm.** The first report of each scenario is placed where the real plume
+**First alarm.** In test mode the first report of each scenario is placed where the real plume
 reads at least three times the alarm level, and it is treated as confirmed, so it
 cannot be a false alarm. Without that, a run of clear reports let the model
 explain everything as two false alarms plus a tiny release anywhere on the map,
@@ -179,11 +188,7 @@ hazard level.
 
 ## Roadmap
 
-1. Terrain from a public elevation model, starting with valley channelling
-2. Puff releases and report times, so the answer narrows as reports arrive
-3. A scored challenge mode that hides the hint and compares your placements with
-   it afterwards
-4. Port `plume-core.js` to Swift for an offline iPhone version
+See [ROADMAP.md](ROADMAP.md).
 
 ## Sources
 
@@ -191,7 +196,7 @@ hazard level.
   Diffusion*. DOE/TIC‑11223, U.S. Department of Energy.
   [OSTI record](https://www.osti.gov/biblio/5591108)
 * NOAA Office of Response and Restoration, [ALOHA](https://response.restoration.noaa.gov/aloha),
-  the free forward model this toy is not trying to replace
+  the free forward model used by emergency responders
 * Lawrence Livermore National Laboratory report on probabilistic source term
   estimation from field measurements with Markov chain Monte Carlo,
   [OSTI 908126](https://www.osti.gov/servlets/purl/908126)
