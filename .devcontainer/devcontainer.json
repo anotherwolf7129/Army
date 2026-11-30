@@ -1,6 +1,6 @@
 {
   "name": "Source Tracking Simulator",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
   "postAttachCommand": "npm start",
   "forwardPorts": [8000],
   "portsAttributes": {
