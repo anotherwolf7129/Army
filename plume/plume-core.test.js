@@ -1,0 +1,157 @@
+// Run with: node --test plume/
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const P = require('./plume-core.js');
+
+const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test('Briggs open country values match Table 4.5', () => {
+  const d = P.sigmaFunctions('D', 'open');
+  close(d.y(1000), 0.08 * 1000 / Math.sqrt(1.1), 1e-9, 'D sigma y');
+  close(d.z(1000), 0.06 * 1000 / Math.sqrt(2.5), 1e-9, 'D sigma z');
+  const f = P.sigmaFunctions('F', 'open');
+  close(f.z(1000), 16 / 1.3, 1e-9, 'F sigma z');
+  const a = P.sigmaFunctions('A', 'open');
+  close(a.z(500), 100, 1e-9, 'A sigma z');
+});
+
+test('Urban classes merge A,B and E,F and split classes average', () => {
+  const u = P.sigmaFunctions('B', 'urban');
+  close(u.y(1000), 0.32 * 1000 / Math.sqrt(1.4), 1e-9, 'urban AB sigma y');
+  close(u.z(1000), 0.24 * 1000 * Math.sqrt(2), 1e-9, 'urban AB sigma z');
+  const cd = P.sigmaFunctions('C-D', 'open');
+  const c = P.sigmaFunctions('C', 'open');
+  const d = P.sigmaFunctions('D', 'open');
+  close(cd.y(2000), (c.y(2000) + d.y(2000)) / 2, 1e-9, 'C-D average');
+});
+
+test('Stable air spreads less than unstable air', () => {
+  const a = P.sigmaFunctions('A', 'open');
+  const f = P.sigmaFunctions('F', 'open');
+  assert.ok(f.y(2000) < a.y(2000));
+  assert.ok(f.z(2000) < a.z(2000));
+});
+
+test('Pasquill table lookups', () => {
+  assert.equal(P.suggestStability({ windSpeed: 4, condition: 'strong' }).cls, 'B');
+  assert.equal(P.suggestStability({ windSpeed: 1, condition: 'strong' }).cls, 'A');
+  assert.equal(P.suggestStability({ windSpeed: 7, condition: 'moderate' }).cls, 'D');
+  assert.equal(P.suggestStability({ windSpeed: 2.5, condition: 'nightClear' }).cls, 'F');
+  assert.equal(P.suggestStability({ windSpeed: 3, condition: 'overcast' }).cls, 'D');
+  assert.equal(P.suggestStability({ windSpeed: 1, condition: 'nightClear' }).assumed, true);
+  assert.equal(P.suggestStability({ windSpeed: 4, condition: 'nightClear' }).assumed, false);
+});
+
+test('A west wind carries the plume east', () => {
+  const v = P.windUnitVectors(270);
+  close(v.dx, 1, 1e-12, 'east');
+  close(v.dy, 0, 1e-12, 'north');
+});
+
+test('Plume is zero upwind, symmetric crosswind and matches the formula', () => {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0 };
+  const src = { x: 0, y: 0, q: 100 };
+  assert.equal(P.concentrationAt(src, { x: -500, y: 0 }, met), 0);
+  const left = P.concentrationAt(src, { x: 1000, y: 80 }, met);
+  const right = P.concentrationAt(src, { x: 1000, y: -80 }, met);
+  close(left, right, 1e-12, 'symmetry');
+  const s = P.sigmaFunctions('D', 'open');
+  const expected = (100 / (Math.PI * 3 * s.y(1000) * s.z(1000))) * 1000;
+  close(P.concentrationAt(src, { x: 1000, y: 0 }, met), expected, 1e-9, 'centerline mg/m3');
+  assert.ok(P.concentrationAt(src, { x: 3000, y: 0 }, met) < P.concentrationAt(src, { x: 1000, y: 0 }, met));
+});
+
+test('Normal CDF', () => {
+  close(P.normCdf(0), 0.5, 1e-7, 'Phi(0)');
+  close(P.normCdf(1.96), 0.975, 1e-3, 'Phi(1.96)');
+  close(P.normCdf(-1.96), 0.025, 1e-3, 'Phi(-1.96)');
+});
+
+function ringOfDetectors(src, met, radius, count) {
+  const v = P.windUnitVectors(met.windFrom);
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const t = -0.5 + i / (count - 1);
+    const r = radius * (0.6 + 0.4 * (i % 3) / 2);
+    pts.push({
+      x: src.x + r * v.dx + t * radius * v.cx,
+      y: src.y + r * v.dy + t * radius * v.cy,
+    });
+  }
+  return pts;
+}
+
+test('Inversion recovers a source from noisy readings', () => {
+  const rng = P.mulberry32(7);
+  const met = { windFrom: 250, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 0 };
+  const scenario = { source: { x: 2500, y: 3500, q: 200 }, windOffset: 0 };
+  const reports = ringOfDetectors(scenario.source, met, 2500, 10).map((p) =>
+    P.simulateReport(scenario, met, p, 'reading', { sensor: { sigmaLn: 0.3 } }, rng),
+  );
+  const r = P.infer(reports, met, { domain: 8000, grid: 80, sensor: { sigmaLn: 0.3 } });
+  const err = Math.hypot(r.best.x - 2500, r.best.y - 3500);
+  assert.ok(err < 400, `best estimate off by ${err.toFixed(0)} m`);
+  const cellIdx = Math.floor(3500 / r.cell) * r.n + Math.floor(2500 / r.cell);
+  assert.ok(r.posterior[cellIdx] >= r.levels[0.9].threshold, 'truth inside 90% region');
+  assert.ok(r.q.median > 200 / 3 && r.q.median < 200 * 3, `q median ${r.q.median}`);
+  let sum = 0;
+  for (const v of r.posterior) sum += v;
+  close(sum, 1, 1e-9, 'posterior sums to 1');
+});
+
+test('Inversion works with detect / no detect reports and wind error', () => {
+  const rng = P.mulberry32(11);
+  const met = { windFrom: 200, windSpeed: 4, stability: 'C', terrain: 'open', releaseHeight: 0, windDirSigma: 8 };
+  const scenario = { source: { x: 4000, y: 5000, q: 500 }, windOffset: 5 };
+  const pts = [];
+  // A grid of detectors over the whole map, like scattered unit reports.
+  for (let gx = 500; gx < 8000; gx += 1000) for (let gy = 500; gy < 8000; gy += 1000) pts.push({ x: gx, y: gy });
+  const reports = pts.map((p) => P.simulateReport(scenario, met, p, 'binary', { threshold: 0.5 }, rng));
+  assert.ok(reports.some((r) => r.detected), 'at least one detection');
+  const r = P.infer(reports, met, { domain: 8000, grid: 60 });
+  const cellIdx = Math.floor(5000 / r.cell) * r.n + Math.floor(4000 / r.cell);
+  assert.ok(r.posterior[cellIdx] >= r.levels[0.9].threshold, 'truth inside 90% region');
+  assert.ok(r.levels[0.9].areaKm2 < 64, 'region smaller than the map');
+});
+
+test('90% region holds the true source in most random scenarios', () => {
+  let inside = 0;
+  const N = 20;
+  for (let s = 0; s < N; s++) {
+    const rng = P.mulberry32(100 + s);
+    const met = {
+      windFrom: rng() * 360,
+      windSpeed: 2 + rng() * 4,
+      stability: ['B', 'C', 'D', 'E'][s % 4],
+      terrain: 'open',
+      releaseHeight: 0,
+      windDirSigma: 10,
+    };
+    const sc = P.makeScenario({ domain: 8000, met, q: 300, rng });
+    const pts = [];
+    for (let i = 0; i < 10; i++) pts.push({ x: rng() * 8000, y: rng() * 8000 });
+    const reports = pts.map((p, i) =>
+      P.simulateReport(sc, met, p, i % 2 ? 'reading' : 'binary', { threshold: 0.1 }, rng),
+    );
+    const r = P.infer(reports, met, { grid: 40 });
+    const c = Math.floor(sc.source.y / r.cell) * r.n + Math.floor(sc.source.x / r.cell);
+    if (r.posterior[c] >= r.levels[0.9].threshold) inside++;
+  }
+  assert.ok(inside / N >= 0.75, `coverage ${inside / N}`);
+});
+
+test('Hazard probability is a probability and is high near the true plume', () => {
+  const rng = P.mulberry32(3);
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 0 };
+  const scenario = { source: { x: 2000, y: 4000, q: 300 }, windOffset: 0 };
+  const reports = ringOfDetectors(scenario.source, met, 2500, 8).map((p) =>
+    P.simulateReport(scenario, met, p, 'reading', { sensor: { sigmaLn: 0.3 } }, rng),
+  );
+  const r = P.infer(reports, met, { domain: 8000, grid: 40, sensor: { sigmaLn: 0.3 } });
+  const h = P.hazardProbability(r, 1.0, 100, rng);
+  for (const v of h) assert.ok(v >= 0 && v <= 1);
+  const downwind = Math.floor(4000 / r.cell) * r.n + Math.floor(3500 / r.cell);
+  const upwind = Math.floor(4000 / r.cell) * r.n + Math.floor(500 / r.cell);
+  assert.ok(h[downwind] > 0.4, `downwind ${h[downwind]}`);
+  assert.ok(h[upwind] < 0.1, `upwind ${h[upwind]}`);
+});
