@@ -1,146 +1,182 @@
-# Army Tools
+# Source Tracking Simulator
 
-Small offline tools for CBRN training and planning. Every tool runs on public
-formulas and published tables, and none of them holds unit data.
+A browser training toy. A hidden chemical release sits somewhere on an 8 × 8 km
+map and one detector has just alarmed. You place more detectors, each one sends
+back a report, and the map shows where the release most likely came from, how big
+the search area is and how strong the release probably was. A hint shows where
+the next detector would help most.
 
-| Tool | What it does | Runs on | Status |
-| --- | --- | --- | --- |
-| [Heat stress planner](#1-보호의-열-스트레스-플래너-heat-stress-planner-for-protective-gear) | Work/rest cycles, water and crew rotation for work in protective gear, from WBGT and MOPP level | iPhone (Swift) | Prototype awaiting medical review |
-| [Source tracking simulator](plume/README.md) | Place detectors on a map, estimate where a hidden chemical release came from, and get hints for where to look next | Any browser | Training toy, synthetic data only |
+> **This is a training toy with synthetic data.** It assumes flat ground, steady
+> wind and one continuous release at ground level. It must never guide a real
+> incident. Real hazard prediction follows unit doctrine and its approved tools.
 
-## Shared rules
+## Ground rules
 
-* Public sources only. Every number traces back to a cited manual or handbook.
-* Never put unit names, locations, rosters, equipment counts, report formats or
-  photos in these tools, this repo or any chat.
-* No network, no accounts. Nothing leaves the device.
-* Official guidance always wins. These tools support training and planning and
-  never replace doctrine, medical staff or approved systems.
+* Synthetic scenarios only. The map is an abstract grid in metres.
+* Never enter real unit names, locations, detector positions, report formats or
+  procedures in the page, this repo or any chat.
+* No network, no accounts, no storage. Everything runs in the page.
 
-## Tests
+## Running
+
+**In GitHub Codespaces.** Open a codespace on this repo. The dev container
+installs Node and starts the simulator, and a preview tab opens by itself. If it
+does not, open the **Ports** tab, find port 8000 (Simulator) and click the globe
+icon to open it in a browser tab. To start it again later, run `npm start` in the
+terminal.
+
+**On your own computer.** Download the repo (Code, then Download ZIP), unzip it
+and double click `index.html`. Nothing else is needed. With Node installed you can
+also run `npm start` and open http://localhost:8000.
+
+**Tests.**
 
 ```sh
-swift test                             # heat planner core
-node --test plume/plume-core.test.js   # source tracking simulator
+npm test
 ```
 
-Both run in GitHub Actions on every push.
+They also run in GitHub Actions on every push.
 
----
+## Using it
 
-## 1. 보호의 열 스트레스 플래너 (Heat Stress Planner for Protective Gear)
+1. Set the weather report. Stability follows from wind speed and sky by default.
+2. Pick the report type. **Detect / clear** is a yes or no at the alarm level.
+   **Reading** is a concentration in mg/m³.
+3. Every scenario opens with a **first alarm**, a confirmed detection somewhere
+   inside the real plume. That is where tracking starts.
+4. Click the map to place detectors, or drop six at random. Click a detector to
+   remove it. Switch to **I enter it** to type in your own reports.
+5. Follow or beat the hint. Rings marked Try 1 to 3 show where one more report
+   would narrow down the source the most. **Place at best spot** drops a detector
+   on Try 1. The goal is a 90% area under 1 km² with as few detectors as possible.
+6. Read the result. Solid and dashed lines enclose 50% and 90% of the
+   probability. The cross is the single most likely cell.
+7. Press **Reveal truth** to see the real source, its plume at the alarm level and
+   how far off the estimate was.
+8. Turn on **Downwind hazard area** to see where the concentration likely passes
+   the hazard level, given everything still uncertain about the source.
 
-An offline iPhone tool for 간부 and the 지휘통제실. It takes the 온도지수 (WBGT, °C),
-the MOPP level and the work intensity, then adds the clothing adjustment from the
-US Army heat manual (TB MED 507). It shows the adjusted stage, the work/rest cycle,
-water per hour and the crew needed to keep each decon station staffed.
+Changing the weather or the release rate replays the simulated reports from the
+same hidden release, so the reports always match the controls.
 
-> **This is an unverified prototype.** The MND 혹서기 교육지침 always overrides it.
-> Medical staff and the 보안담당관 must review it before it guides any real decision.
+## How it works
 
-### Ground rules
-
-* The app holds formulas and public tables only. Never put unit names, locations,
-  rosters, equipment counts or photos in the app, this repo or any chat.
-* Station names in the rotation planner are generic labels ("Station 1").
-* No network, no camera, no accounts. Nothing leaves the phone.
-
-### Layout
-
-| Path | What it is |
+| File | What it is |
 | --- | --- |
-| `Sources/HeatCore/TBMed507.swift` | Every published number in one file |
-| `Sources/HeatCore/HeatAssessment.swift` | Clothing adjustment and assessment |
-| `Sources/HeatCore/KoreanStage.swift` | 관찰 / 대비 / 조정 / 제한 / 중지 mapping |
-| `Sources/HeatCore/CrewRotation.swift` | People per position and per lane |
-| `Sources/HeatCore/CycleSchedule.swift` | Work/rest timeline for the timer |
-| `Tests/HeatCoreTests` | Unit tests (run on Linux or macOS) |
-| `App/` | SwiftUI app shell (iOS 17) |
+| `index.html` | The page. Canvas map, controls and report table |
+| `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
+| `test/plume-core.test.js` | Tests, including calibration and hint checks |
+| `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
+| `.devcontainer/` | Codespaces setup that starts the preview automatically |
 
-`HeatCore` has no UI and no Apple-only imports, so `swift test` runs anywhere,
-including the GitHub Actions job in `.github/workflows/test.yml`.
+**Forward model.** A steady Gaussian plume with full ground reflection.
 
-### Running
-
-```sh
-swift test                       # core logic and tests
-brew install xcodegen            # once
-cd App && xcodegen && open HeatPlanner.xcodeproj
+```
+C(x, y) = Q / (π u σy σz) · exp(−y² / 2σy²) · exp(−H² / 2σz²)
 ```
 
-In GitHub Codespaces, the dev container in `.devcontainer/` comes with Swift,
-so `swift test` works in a new codespace with no setup.
+`x` is distance downwind, `y` is distance across the wind, `u` is wind speed and
+`H` is release height. Plume width `σy` and depth `σz` grow with `x` following
+Briggs (1973), with separate open country and urban curves for each Pasquill
+stability class. Split classes such as B‑C average the two neighbours. Wind
+below 1 m/s is raised to 1 m/s because the model has no meaning in calm air.
 
-To install on your own iPhone, pick your device in Xcode and sign with a free
-personal team.
+**Inference.** Every 125 m cell is tried as the source, with 30 release rates on
+a log scale from 0.1 to 10,000 g/s and 7 wind directions spread across ±2σ of the
+reported wind. Each combination is scored by how well its predicted
+concentrations match the reports.
 
-### How the numbers work
+* A reading is compared on a log scale, so being off by a factor of two costs the
+  same at any concentration.
+* A detect / clear report uses the chance that a detector alarms given the true
+  concentration, with a 2% false alarm rate and a 5% miss rate.
+* The scoring adds a model error of about a factor of two on top of detector
+  noise. Without it the grid and the plume model's own error made the answer
+  overconfident and the true source fell outside the 90% area.
 
-1. Convert the reading to °F and add the clothing adjustment.
-   MOPP 4 adds 10 °F (about 5.6 °C) for easy work and 20 °F (about 11.1 °C) for
-   moderate or heavy work (Table 3–2, note 7).
-2. Look up the heat category (1 to 5) and read the work/rest cycle and water rate
-   for easy, moderate, heavy or very heavy work (Table 3–2).
-3. Cap water at 1.5 qt (about 1.4 L) per hour. Report how many hours the table
-   rate can continue before the 12 qt (about 11.4 L) daily limit.
-4. Map both the raw and adjusted readings onto the Korean five stage scale.
-5. Crew per position is `ceil((work + rest) / work)`. A 15/45 cycle needs 4 people
-   and a 10/50 cycle needs 6.
+The scores are turned into probabilities. The map shows the total for each cell,
+and the release rate panel shows the median and 5 to 95% range.
 
-Design choices that medical staff should confirm:
+**Calibration.** Over 30 random scenarios with 10 scattered detectors, the 90%
+area held the true source 28 times (93%). The test suite repeats this with 20
+scenarios and fails below 75%.
 
-* **MOPP 1 to 3** has no published adjustment. The default applies the MOPP 4 value
-  and shows a warning. This can be switched to no adjustment.
-* **Very heavy work in MOPP 4** is not named in note 7. The default applies the
-  20 °F value and shows a warning.
-* **Body armor** has no adjustment. The 2003 edition added 5 °F in humid weather.
-  The 2022 edition dropped that rule and says ballistic protection adds minimally
-  to heat strain apart from its weight (Appendix B, paragraph B–3f).
-* **Korean stage thresholds** default to 26.5 / 29.5 / 31.0 / 32.0 °C. Public
-  reporting confirms only 29.5 (조정) and 32 (중지). The other two come from the
-  earlier four level rule. Units should confirm them against the guideline they
-  received.
+**First alarm.** The first report of each scenario is placed where the real plume
+reads at least three times the alarm level, and it is treated as confirmed, so it
+cannot be a false alarm. Without that, a run of clear reports let the model
+explain everything as two false alarms plus a tiny release anywhere on the map,
+and the search area spread over most of it.
 
-### Verification log
+**Next detector hint.** About 120 likely source locations are drawn from the
+current answer, each with 8 draws of release rate and wind error. For every spot
+on a 24 × 24 grid the hint works out the chance of each possible report there.
+Detect / clear has two outcomes. Readings are grouped into ten bands from 0.003
+to 30 mg/m³. The score is the expected information about the source location,
+in bits.
 
-`TBMed507.verified` is `false`, and the app shows a red banner, until medical
-staff confirm the check below.
+```
+info = H(report) − average over locations of H(report | location)
+```
 
-On 2026‑10‑04 every value in `TBMed507.swift` was compared with Table 3–2 (page 18)
-of the 12 April 2022 PDF. The earlier values turned out to come from Table 3–1 of
-the superseded 7 March 2003 edition. The 2022 table differs in these ways, and the
-code now follows it:
+Release rate and wind error are averaged out inside each location, so a spot
+that would only pin down the rate scores low. The three best spots are shown at
+least 1 km apart and never on top of an existing detector.
 
-* A fourth column, very heavy work (800 W), was added. Hard work (600 W) is now
-  called heavy work.
-* Heavy work in category 5 is 15/45 (4 people per position), not 10/50.
-  This settles the open question from the planning note. 10/50 is now the
-  very heavy work value in categories 3 to 5.
-* Easy work in category 5 is no limit, not 50/10.
-* Moderate work is no limit in categories 2 and 3 (was 50/10 and 40/20) and
-  50/10 in category 4 (was 30/30).
-* The body armor adjustment is gone.
+**Does the hint help?** Fourteen random scenarios started from the first alarm
+and two random detectors, then added six more either at random or at Try 1.
 
-| Item | Checked by | Date | Result |
+| Reports | Placement | Median 90% area | Median miss | Truth inside 90% area |
+| --- | --- | --- | --- | --- |
+| Detect / clear | Random | 8.2 km² | 1,076 m | 14 of 14 |
+| Detect / clear | Hint | 2.8 km² | 633 m | 13 of 14 |
+| Reading | Random | 7.0 km² | 1,442 m | 14 of 14 |
+| Reading | Hint | 0.3 km² | 148 m | 11 of 14 |
+
+With readings the hint pins the source to a few hundred metres, but the 90% area
+then holds the truth slightly less often than 90%. The tests check that the hint
+beats random placement for both report types.
+
+**Hazard area.** 160 sources are drawn from the answer, each with its own rate and
+wind direction. A cell is shaded where at least 10% of those plumes pass the
+hazard level.
+
+## Verification log
+
+| Item | Checked against | Date | Result |
 | --- | --- | --- | --- |
-| Category bounds (78 / 82 / 85 / 88 / 90 °F) | Claude Code, against the PDF | 2026‑10‑04 | Match |
-| Work/rest, categories 1 to 5 | Claude Code, against the PDF | 2026‑10‑04 | Replaced with 2022 values |
-| Water, categories 1 to 5 | Claude Code, against the PDF | 2026‑10‑04 | Replaced with 2022 values |
-| MOPP 4 adjustments (10 / 20 °F) | Claude Code, against the PDF | 2026‑10‑04 | Match (note 7) |
-| Body armor adjustment | Claude Code, against the PDF | 2026‑10‑04 | Not in 2022 edition, removed |
-| Hourly and daily fluid limits (1½ / 12 qt) | Claude Code, against the PDF | 2026‑10‑04 | Match (notes 5 and 6) |
-| Korean stage thresholds | | | Not in TB MED 507 |
-| Medical staff sign off | | | |
+| Briggs open country σy, σz (A to F) | Hanna, Briggs and Hosker (1982), Table 4.5 | 2026‑11‑30 | Match |
+| Briggs urban σy, σz (A‑B, C, D) | Same table | 2026‑11‑30 | Match |
+| Briggs urban σz for E‑F | Same table | 2026‑11‑30 | Open. Code uses 0.08x(1 + 0.0015x)^−½. The scanned text could also read 0.00015. Check the printed page. |
+| Pasquill class from wind, sun and cloud | Same handbook, Table 4.1 | 2026‑11‑30 | Match for all legible cells |
+| Night with wind under 2 m/s | Same table | 2026‑11‑30 | Blank in the source. Code assumes F and the page says so. |
+| Plume equation | Standard ground reflected form | 2026‑11‑30 | Unit test against hand calculation |
 
-### Roadmap
+## Limits
 
-1. Table logic and tests (this step)
-2. Crew rotation planner and timers (first version included)
-3. Core temperature model based on the Heat Strain Decision Aid
+* Flat ground. Hills and valleys steer real plumes, and ALOHA has the same gap.
+* Steady state. No puffs, no wind shifts, no travel time.
+* One source, no deposition, no decay, no dense gas behaviour.
+* Briggs curves are fitted for 100 m to 10 km. Closer than 100 m the model
+  extrapolates.
 
-### Sources
+## Roadmap
 
-* TB MED 507, Heat Stress Control and Heat Casualty Management (12 April 2022),
-  [GovInfo](https://www.govinfo.gov/content/pkg/GOVPUB-D101-PURL-gpo216616/pdf/GOVPUB-D101-PURL-gpo216616.pdf)
-  and [Army Publishing Directorate](https://armypubs.army.mil/epubs/DR_pubs/DR_a/ARN43608-TB_MED_507-001-WEB-2.pdf)
-* [Munhwa Ilbo citing 국방일보 on the 29.5 and 32 thresholds](https://www.munhwa.com/article/11608140)
+1. Terrain from a public elevation model, starting with valley channelling
+2. Puff releases and report times, so the answer narrows as reports arrive
+3. A scored challenge mode that hides the hint and compares your placements with
+   it afterwards
+4. Port `plume-core.js` to Swift for an offline iPhone version
+
+## Sources
+
+* Hanna, S. R., Briggs, G. A. and Hosker, R. P. (1982). *Handbook on Atmospheric
+  Diffusion*. DOE/TIC‑11223, U.S. Department of Energy.
+  [OSTI record](https://www.osti.gov/biblio/5591108)
+* NOAA Office of Response and Restoration, [ALOHA](https://response.restoration.noaa.gov/aloha),
+  the free forward model this toy is not trying to replace
+* Lawrence Livermore National Laboratory report on probabilistic source term
+  estimation from field measurements with Markov chain Monte Carlo,
+  [OSTI 908126](https://www.osti.gov/servlets/purl/908126)
+* Hutchinson, M., Oh, H. and Chen, W.‑H. (2017). A review of source term
+  estimation methods for atmospheric dispersion events. *Information Fusion* 36,
+  130 to 148. [Author copy](https://udrc.eng.ed.ac.uk/sites/udrc.eng.ed.ac.uk/files/attachments/freestyle-page/20170118/WP2_Runxiao_ESV2015.PDF)

@@ -1,7 +1,7 @@
-// Run with: node --test plume/
+// Run with: npm test
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const P = require('./plume-core.js');
+const P = require('../plume-core.js');
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 
