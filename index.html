@@ -92,6 +92,12 @@
   .steps { margin: 0; padding-left: 20px; }
   .coords { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
   .coords label span { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 3px; }
+  .coords.two { grid-template-columns: 1fr 1fr; }
+  .filepick { display: block; margin: 6px 0; }
+  .filepick span { display: block; margin-bottom: 6px; }
+  .filepick small { display: block; color: var(--text-secondary); font-size: 12px; }
+  .filepick input { font: inherit; font-size: 13px; max-width: 100%; }
+  .hint.warn { color: var(--critical); }
   .steps li { margin: 4px 0; }
   details summary { font-weight: 600; }
   .guide {
@@ -153,6 +159,24 @@
       <p class="hint" id="kindHint"></p>
     </section>
 
+    <section class="panel" id="areaPanel">
+      <h2>Map area</h2>
+      <label class="row"><span>Map size</span>
+        <select id="mapSize"><option value="4000">4 × 4 km</option><option value="8000" selected>8 × 8 km</option><option value="16000">16 × 16 km</option></select></label>
+      <h3>Where on Earth</h3>
+      <div class="coords two">
+        <label><span>Centre latitude</span><input id="centerLat" type="number" step="0.0001" min="-85" max="85" placeholder="e.g. 37.5"></label>
+        <label><span>Centre longitude</span><input id="centerLon" type="number" step="0.0001" min="-180" max="180" placeholder="e.g. 127.0"></label>
+      </div>
+      <div class="buttons"><button id="applyCenter">Set map centre</button><button id="clearGeo">Clear location</button></div>
+      <h3>Elevation</h3>
+      <label class="filepick"><span>Load an elevation file <small>GeoTIFF or ASCII grid in latitude and longitude, such as a Copernicus GLO-30 tile</small></span>
+        <input id="demFile" type="file" accept=".tif,.tiff,.asc,.txt"></label>
+      <div class="buttons"><button id="clearDem">Remove elevation</button></div>
+      <p class="hint" id="demStatus"></p>
+      <p class="hint">Terrain is shown for reference only. The plume model still assumes flat ground until the terrain-following wind is added.</p>
+    </section>
+
     <section class="panel" id="incidentPanel">
       <h2>Add a detector report</h2>
       <h3>What it reported</h3>
@@ -165,9 +189,11 @@
         <label class="row" id="manualReadingRow"><span>Reading <small>mg per m³</small></span><input id="manualValue" type="number" min="0" step="0.01" value="0.5"></label>
       </div>
       <h3>Detector position</h3>
+      <label class="row" id="posFormatRow" hidden><span>Enter position as</span>
+        <select id="posFormat"><option value="km">km from the corner</option><option value="ll">latitude, longitude</option></select></label>
       <div class="coords">
-        <label><span>East, km</span><input id="addEast" type="number" min="0" max="8" step="0.01" placeholder="0 to 8"></label>
-        <label><span>North, km</span><input id="addNorth" type="number" min="0" max="8" step="0.01" placeholder="0 to 8"></label>
+        <label><span id="addEastLabel">East, km</span><input id="addEast" type="number" step="0.01" placeholder="0 to 8"></label>
+        <label><span id="addNorthLabel">North, km</span><input id="addNorth" type="number" step="0.01" placeholder="0 to 8"></label>
         <button id="addAt" class="primary">Add report</button>
       </div>
       <p class="hint">Or click the detector&#39;s position on the map. Positions are measured from the bottom left corner of the map.</p>
@@ -269,8 +295,8 @@
     <section class="panel" style="margin-top:14px; max-width:760px">
       <h2>Reports</h2>
       <table>
-        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Report</th><th>Type</th><th></th></tr></thead>
-        <tbody id="reportRows"><tr><td colspan="6" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
+        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Lat, lon</th><th>Report</th><th>Type</th><th></th></tr></thead>
+        <tbody id="reportRows"><tr><td colspan="7" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
       </table>
     </section>
 
@@ -287,11 +313,14 @@
 </main>
 
 <script src="plume-core.js"></script>
+<script src="terrain.js"></script>
 <script>
 (function () {
   'use strict';
   const P = window.PlumeCore;
-  const DOMAIN = 8000;
+  let DOMAIN = 8000;
+  const T = window.Terrain;
+  const SHADE_N = 192; // terrain shading resolution
   const GRID = 64;
   const $ = (id) => document.getElementById(id);
   const canvas = $('map');
@@ -312,6 +341,9 @@
     hazard: null,
     reveal: false,
     hover: null,
+    frame: null, // real-world location of the map, or null for an abstract grid
+    dem: null, // loaded elevation data
+    relief: null, // { grid, shade } over the current frame
   };
   Object.defineProperty(state, 'reports', {
     get: () => state.lists[state.mode],
@@ -428,15 +460,148 @@
   }
 
   function addAtCoords() {
-    const e = num('addEast', NaN);
-    const n = num('addNorth', NaN);
-    if (!Number.isFinite(e) || !Number.isFinite(n) || e < 0 || n < 0 || e > DOMAIN / 1000 || n > DOMAIN / 1000) {
-      $('addEast').setCustomValidity('Enter a position between 0 and 8 km');
+    const a = num('addEast', NaN);
+    const b = num('addNorth', NaN);
+    let x;
+    let y;
+    if (state.frame && $('posFormat').value === 'll') {
+      if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180) {
+        $('addEast').setCustomValidity('Enter latitude and longitude in decimal degrees');
+        $('addEast').reportValidity();
+        return;
+      }
+      ({ x, y } = state.frame.toLocal(a, b));
+    } else {
+      x = a * 1000;
+      y = b * 1000;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > DOMAIN || y > DOMAIN) {
+      $('addEast').setCustomValidity('That position is outside the map');
       $('addEast').reportValidity();
       return;
     }
     $('addEast').setCustomValidity('');
-    addReport(e * 1000, n * 1000);
+    addReport(x, y);
+  }
+
+  // ---- map area: real location and elevation --------------------------------
+
+  function updatePositionInputs() {
+    const geo = !!state.frame;
+    $('posFormatRow').hidden = !geo;
+    if (!geo) $('posFormat').value = 'km';
+    const ll = $('posFormat').value === 'll';
+    $('addEastLabel').textContent = ll ? 'Latitude' : 'East, km';
+    $('addNorthLabel').textContent = ll ? 'Longitude' : 'North, km';
+    const max = (DOMAIN / 1000).toString();
+    $('addEast').placeholder = ll ? 'e.g. ' + state.frame.centerLat.toFixed(4) : '0 to ' + max;
+    $('addNorth').placeholder = ll ? 'e.g. ' + state.frame.centerLon.toFixed(4) : '0 to ' + max;
+    $('addEast').step = ll ? '0.0001' : '0.01';
+    $('addNorth').step = ll ? '0.0001' : '0.01';
+  }
+
+  // Move the map. Entered reports keep their place on the ground.
+  function setFrame(frame) {
+    const old = state.frame;
+    if (old && frame) {
+      for (const r of state.lists.incident) {
+        const ll = old.toLatLon(r.x, r.y);
+        const p = frame.toLocal(ll.lat, ll.lon);
+        r.x = p.x;
+        r.y = p.y;
+      }
+    }
+    state.frame = frame;
+    refreshRelief();
+    updatePositionInputs();
+    updateDemStatus();
+  }
+
+  function refreshRelief() {
+    state.relief = null;
+    if (!state.dem || !state.frame) return;
+    const grid = T.gridElevation(state.dem, state.frame, SHADE_N);
+    state.relief = { grid, shade: T.hillshade(grid, 315, 45, 3) };
+  }
+
+  function updateDemStatus(error) {
+    const el = $('demStatus');
+    el.classList.toggle('warn', !!error);
+    if (error) {
+      el.textContent = error;
+      return;
+    }
+    const where = state.frame
+      ? `Map centre ${T.formatLatLon(state.frame.centerLat, state.frame.centerLon, 4)}.`
+      : 'No location set. The map is an abstract grid.';
+    if (!state.dem) {
+      el.textContent = `${where} No elevation loaded, so the map is drawn flat.`;
+      return;
+    }
+    const d = state.dem;
+    let text = `${where} Elevation file ${d.name}: ${d.width} × ${d.height} points, ${Math.round(d.min)} to ${Math.round(d.max)} m.`;
+    if (state.relief) {
+      const g = state.relief.grid;
+      if (g.missing === g.n * g.n) {
+        el.classList.add('warn');
+        text += ' The map is entirely outside this file. Set the centre inside it, or load the right tile.';
+      } else if (g.missing > 0) {
+        el.classList.add('warn');
+        text += ` ${Math.round((100 * g.missing) / (g.n * g.n))}% of the map is outside this file.`;
+      }
+    }
+    if (d.notes && d.notes.length) text += ' ' + d.notes.join(' ');
+    el.textContent = text;
+  }
+
+  async function loadDem(file) {
+    const el = $('demStatus');
+    el.classList.remove('warn');
+    el.textContent = `Reading ${file.name}…`;
+    try {
+      const dem = await T.readElevation(file.name, await file.arrayBuffer());
+      dem.name = file.name;
+      state.dem = dem;
+      // Centre on the file unless the current centre is already inside it.
+      const f = state.frame;
+      const inside = f && f.centerLat < dem.bounds.north && f.centerLat > dem.bounds.south && f.centerLon > dem.bounds.west && f.centerLon < dem.bounds.east;
+      if (!inside) {
+        $('centerLat').value = dem.center.lat.toFixed(4);
+        $('centerLon').value = dem.center.lon.toFixed(4);
+        setFrame(T.makeFrame(dem.center.lat, dem.center.lon, DOMAIN));
+      } else {
+        refreshRelief();
+        updateDemStatus();
+      }
+      draw();
+    } catch (err) {
+      // Keep whatever was loaded before.
+      const kept = state.dem ? ` Still using ${state.dem.name}.` : '';
+      updateDemStatus(`Could not read ${file.name}. ${err.message}${kept}`);
+    }
+  }
+
+  function applyCenter() {
+    const lat = num('centerLat', NaN);
+    const lon = num('centerLon', NaN);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) {
+      $('centerLat').setCustomValidity('Enter latitude and longitude in decimal degrees');
+      $('centerLat').reportValidity();
+      return;
+    }
+    $('centerLat').setCustomValidity('');
+    setFrame(T.makeFrame(lat, lon, DOMAIN));
+    schedule();
+  }
+
+  function setDomain(size) {
+    const center = state.frame;
+    DOMAIN = size;
+    // Keep reports in place on the ground when there is a real location,
+    // otherwise keep them in place relative to the corner.
+    if (center) setFrame(T.makeFrame(center.centerLat, center.centerLon, size));
+    updatePositionInputs();
+    newScenario(state.seed); // a test release must sit inside the new map
   }
 
   // ---- inference (debounced, off the input event) -----------------------------
@@ -598,6 +763,10 @@
     ctx.closePath();
   }
 
+  function gridStep() {
+    return DOMAIN <= 4000 ? 500 : DOMAIN <= 8000 ? 1000 : 2000;
+  }
+
   function draw() {
     const { W } = sizeCanvas();
     const dpr = W / canvas.getBoundingClientRect().width;
@@ -606,11 +775,21 @@
     ctx.fillStyle = css('--surface-1');
     ctx.fillRect(0, 0, W, W);
 
-    // 1 km grid
+    // Shaded relief: shadows darken, sunlit slopes lighten.
+    if (state.relief) {
+      drawField(state.relief.shade, SHADE_N, W, (v) => {
+        if (!Number.isFinite(v)) return [128, 128, 128, 40];
+        if (v < 0.72) return [40, 36, 30, Math.round(255 * Math.min(0.55, (0.72 - v) * 1.1))];
+        return [255, 255, 255, Math.round(255 * Math.min(0.35, (v - 0.72) * 1.2))];
+      });
+    }
+
+    // grid lines
+    const step = gridStep();
     ctx.strokeStyle = css('--grid');
     ctx.lineWidth = 1 * dpr;
     ctx.beginPath();
-    for (let k = 1000; k < DOMAIN; k += 1000) {
+    for (let k = step; k < DOMAIN; k += step) {
       const p = (k / DOMAIN) * W;
       ctx.moveTo(p, 0); ctx.lineTo(p, W);
       ctx.moveTo(0, p); ctx.lineTo(W, p);
@@ -755,12 +934,21 @@
     // km labels along the bottom and left edges
     ctx.font = `${10 * dpr}px system-ui, sans-serif`;
     ctx.fillStyle = css('--text-secondary');
-    for (let k = 1; k < 8; k++) {
-      const p = (k / 8) * W;
+    for (let k = step; k < DOMAIN; k += step) {
+      const p = (k / DOMAIN) * W;
+      const label = k / 1000 + ' km';
       ctx.textAlign = 'center';
-      ctx.fillText(k + ' km', p, W - 4 * dpr);
+      ctx.fillText(label, p, W - 4 * dpr);
       ctx.textAlign = 'left';
-      ctx.fillText(k + ' km', 4 * dpr, W - p + 3 * dpr);
+      ctx.fillText(label, 4 * dpr, W - p + 3 * dpr);
+    }
+    if (state.frame) {
+      const ne = state.frame.toLatLon(DOMAIN, DOMAIN);
+      const sw = state.frame.toLatLon(0, 0);
+      ctx.textAlign = 'right';
+      ctx.fillText(T.formatLatLon(ne.lat, ne.lon, 4), W - 6 * dpr, 14 * dpr + 92 * dpr);
+      ctx.textAlign = 'left';
+      ctx.fillText(T.formatLatLon(sw.lat, sw.lon, 4), 6 * dpr, W - 16 * dpr);
     }
 
     $('legendHazard').hidden = !state.hazard;
@@ -812,7 +1000,10 @@
       return;
     }
     const area = res.levels[0.9].areaKm2;
-    const best = `${(res.best.x / 1000).toFixed(1)} km east, ${(res.best.y / 1000).toFixed(1)} km north`;
+    const bestLL = state.frame ? state.frame.toLatLon(res.best.x, res.best.y) : null;
+    const best = bestLL
+      ? `at ${T.formatLatLon(bestLL.lat, bestLL.lon, 4)}`
+      : `${(res.best.x / 1000).toFixed(1)} km east, ${(res.best.y / 1000).toFixed(1)} km north`;
     const anyHit = state.reports.some((r) => (r.kind === 'reading' ? r.value >= r.threshold : r.detected));
     if (!anyHit) {
       g.textContent = 'None of the reports so far show the chemical, so the source cannot be placed yet. Add a report from a detector that alarmed or read above the alarm level.';
@@ -835,7 +1026,13 @@
       return;
     }
     $('sBest').textContent = `${(res.best.x / 1000).toFixed(1)} km E, ${(res.best.y / 1000).toFixed(1)} km N`;
-    $('sBestSub').textContent = 'from the bottom left corner. Marked X on the map.';
+    if (state.frame) {
+      const ll = state.frame.toLatLon(res.best.x, res.best.y);
+      const z = state.dem ? T.sample(state.dem, ll.lat, ll.lon) : NaN;
+      $('sBestSub').textContent = `${T.formatLatLon(ll.lat, ll.lon, 5)}${Number.isFinite(z) ? `, ${Math.round(z)} m` : ''}. Marked X on the map.`;
+    } else {
+      $('sBestSub').textContent = 'from the bottom left corner. Marked X on the map.';
+    }
     $('sArea').textContent = res.levels[0.9].areaKm2.toFixed(1) + ' km²';
     $('sAreaSub').textContent = `Inside the dashed outline, which holds the source 9 times in 10. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`;
     $('sQ').textContent = 'about ' + fmtQ(res.q.median) + ' g/s';
@@ -856,13 +1053,15 @@
     const tb = $('reportRows');
     tb.innerHTML = '';
     if (!state.reports.length) {
-      tb.innerHTML = '<tr><td colspan="6" style="color:var(--text-secondary)">No reports yet.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="7" style="color:var(--text-secondary)">No reports yet.</td></tr>';
       return;
     }
     state.reports.forEach((r, i) => {
       const tr = document.createElement('tr');
       const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? (r.confirmed ? 'Alarm, confirmed' : 'Alarm') : 'No alarm';
-      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
+      const ll = state.frame ? state.frame.toLatLon(r.x, r.y) : null;
+      const llText = ll ? `${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}` : '–';
+      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${llText}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
       tb.appendChild(tr);
     });
     tb.querySelectorAll('button').forEach((b) =>
@@ -907,6 +1106,14 @@
   canvas.addEventListener('mousemove', (e) => {
     const w = eventToWorld(e);
     const lines = [`<b>${km(w.x)} E, ${km(w.y)} N</b> km`];
+    if (state.frame) {
+      const ll = state.frame.toLatLon(w.x, w.y);
+      lines.push(T.formatLatLon(ll.lat, ll.lon, 5));
+      if (state.dem) {
+        const z = T.sample(state.dem, ll.lat, ll.lon);
+        lines.push(Number.isFinite(z) ? `Elevation ${Math.round(z)} m` : 'No elevation data here');
+      }
+    }
     const i = nearestReport(w);
     if (i >= 0) {
       const r = state.reports[i];
@@ -953,6 +1160,30 @@
   });
   document.querySelectorAll('input[name=mode]').forEach((el) => el.addEventListener('change', () => setMode(radio('mode'))));
   $('addAt').addEventListener('click', addAtCoords);
+  $('posFormat').addEventListener('change', updatePositionInputs);
+  $('mapSize').addEventListener('change', () => setDomain(Number($('mapSize').value)));
+  $('applyCenter').addEventListener('click', applyCenter);
+  for (const id of ['centerLat', 'centerLon']) {
+    $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') applyCenter(); });
+    $(id).addEventListener('input', () => $('centerLat').setCustomValidity(''));
+  }
+  $('clearGeo').addEventListener('click', () => {
+    $('centerLat').value = '';
+    $('centerLon').value = '';
+    setFrame(null);
+    schedule();
+  });
+  $('demFile').addEventListener('change', () => {
+    const f = $('demFile').files[0];
+    if (f) loadDem(f);
+  });
+  $('clearDem').addEventListener('click', () => {
+    state.dem = null;
+    state.relief = null;
+    $('demFile').value = '';
+    updateDemStatus();
+    draw();
+  });
   for (const id of ['addEast', 'addNorth']) {
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') addAtCoords(); });
     $(id).addEventListener('input', () => $('addEast').setCustomValidity(''));
@@ -992,8 +1223,14 @@
       addReport(p.x, p.y);
     } else {
       // In an incident the report must come from a real detector, so only fill in the position.
-      $('addEast').value = (p.x / 1000).toFixed(2);
-      $('addNorth').value = (p.y / 1000).toFixed(2);
+      if (state.frame && $('posFormat').value === 'll') {
+        const ll = state.frame.toLatLon(p.x, p.y);
+        $('addEast').value = ll.lat.toFixed(5);
+        $('addNorth').value = ll.lon.toFixed(5);
+      } else {
+        $('addEast').value = (p.x / 1000).toFixed(2);
+        $('addNorth').value = (p.y / 1000).toFixed(2);
+      }
       $('addEast').focus();
     }
   });
@@ -1031,6 +1268,8 @@
   updateWindWords();
   newScenario(1);
   setMode('incident');
+  updatePositionInputs();
+  updateDemStatus();
 })();
 </script>
 </body>
