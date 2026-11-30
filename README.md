@@ -23,12 +23,18 @@ the next detector would help most.
 unzip it and double click `index.html`. It opens in your browser with nothing to
 install. This also works on a phone if you open the file from a files app.
 
-**In GitHub Codespaces.** Create a codespace on `main`. It uses GitHub's default
-image, which is already cached, so it starts in under a minute. The simulator
-starts by itself and a preview tab opens. If it does not, open the **Ports** tab
-and click the globe icon next to port 8000 (Simulator). To start it again later,
-run `npm start` in the terminal. An older codespace keeps its old setup, so make
-a new one.
+**In GitHub Codespaces.** Create a new codespace on `main`. The repo has no dev
+container setup on purpose, so GitHub uses its default environment, which is
+already prepared and starts quickly. When the terminal appears, run
+
+```sh
+npm start
+```
+
+A pop-up offers to open port 8000. Click **Open in Browser**. If you miss it,
+open the **Ports** tab and click the globe icon next to port 8000. Press Ctrl+C in
+the terminal to stop it. A codespace made before this change keeps its old setup,
+so delete it and make a new one.
 
 **With Node installed.** Run `npm start` and open http://localhost:8000.
 
@@ -80,7 +86,6 @@ same hidden release, so the reports always match the controls.
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `test/plume-core.test.js` | Tests, including calibration and hint checks |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
-| `.devcontainer/` | Codespaces setup that starts the preview automatically |
 
 **Forward model.** A steady Gaussian plume with full ground reflection.
 
