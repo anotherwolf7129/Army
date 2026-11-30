@@ -117,3 +117,17 @@ test('LZW decoder handles the KwKwK case', () => {
   for (let i = 0; i < 5; i++) bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
   assert.deepEqual(Array.from(T.lzwDecode(bytes, 3)), [65, 65, 65]);
 });
+
+test('synthetic example terrain is centred, sized and shaped as described', () => {
+  const dem = T.syntheticDem({ centerLat: 0, centerLon: 0, size: 12000 });
+  close(dem.center.lat, 0, 1e-3, 'centre lat');
+  close(dem.center.lon, 0, 1e-3, 'centre lon');
+  const f = T.makeFrame(0, 0, 12000);
+  const ne = f.toLocal(dem.bounds.north, dem.bounds.east);
+  assert.ok(ne.x > 11900 && ne.y > 11900, 'covers the requested size');
+  const ll = (ex, ny) => f.toLatLon(6000 + ex, 6000 + ny);
+  const valley = ll(0, 0);
+  const ridge = ll(0, 2500);
+  close(T.sample(dem, valley.lat, valley.lon), 120, 1, 'valley floor');
+  close(T.sample(dem, ridge.lat, ridge.lon), 570, 2, 'ridge top');
+});

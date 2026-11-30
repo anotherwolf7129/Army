@@ -78,6 +78,10 @@ do next.
 7. Tick **Downwind hazard** to shade where the air is likely above a hazard level,
    given everything still uncertain about the source.
 
+**Load an example** (under Mode) fills in a made-up incident on synthetic terrain
+centred at 0° N, 0° E, so the terrain wind and the estimate can be seen without an
+elevation file. It is not a real place.
+
 **Test mode** hides a release on the map and simulates every report from it, so
 the method can be checked against a known answer. It opens with one confirmed
 alarm inside the true cloud. Add detectors by clicking or with the top
