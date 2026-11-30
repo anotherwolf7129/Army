@@ -84,6 +84,26 @@ alarm inside the true cloud. Add detectors by clicking or with the top
 suggestion, then **Reveal true source** to see the true source, its true cloud
 and how far off the estimate was.
 
+**Map area** sets the map size (4, 8 or 16 km across) and, optionally, where on
+Earth it is. With a centre latitude and longitude set, reports can be entered and
+read in latitude and longitude, and the result shows the most likely source in
+both. Load an elevation file to draw shaded relief and read the elevation under
+the pointer. Moving or resizing the map keeps entered reports at the same place on
+the ground.
+
+The elevation is for reference only so far. The plume model still assumes flat
+ground until the terrain-following wind is added (ROADMAP.md, step 2).
+
+**Getting elevation data.** The page reads GeoTIFF and ESRI ASCII grid files in
+latitude and longitude (EPSG:4326), one band, uncompressed, LZW or Deflate. That
+covers the Copernicus DEM GLO-30 tiles, which are free and 30 m resolution. They
+can be downloaded after a free registration from the Copernicus Data Space
+Ecosystem, or through OpenTopography. Each tile covers one degree by one degree,
+so pick the tile that contains the area. Files in a projected system, such as UTM
+or the Korea 2000 grids, are refused with a message. Convert them first with
+GDAL, for example `gdalwarp -t_srs EPSG:4326 in.tif out.tif`. Use public data
+only (see Ground rules).
+
 **Advanced settings** holds air stability, city or open ground, how much to trust
 the wind report, the assumed release height and the alarm level.
 
@@ -92,8 +112,11 @@ the wind report, the assumed release height and the alarm level.
 | File | What it is |
 | --- | --- |
 | `index.html` | The page. Canvas map, controls and report table |
+| `terrain.js` | Elevation reader (GeoTIFF, ASCII grid), local map frame, shaded relief |
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `test/plume-core.test.js` | Tests, including calibration and hint checks |
+| `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
+| `test/fixtures/` | The synthetic test files and how they were made |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
 
 **Forward model.** A steady Gaussian plume with full ground reflection.
@@ -177,10 +200,14 @@ hazard level.
 | Pasquill class from wind, sun and cloud | Same handbook, Table 4.1 | 2026‑11‑30 | Match for all legible cells |
 | Night with wind under 2 m/s | Same table | 2026‑11‑30 | Blank in the source. Code assumes F and the page says so. |
 | Plume equation | Standard ground reflected form | 2026‑11‑30 | Unit test against hand calculation |
+| GeoTIFF reader | Synthetic files from tifffile (none, Deflate with float predictor, LZW with integer predictor, big endian, tiled, pixel is point) | 2026‑11‑30 | Every value matches |
+| GeoTIFF reader on a GDAL COG | A 2400 × 2000 Cloud Optimized GeoTIFF written by GDAL like the Copernicus tiles (Deflate, float predictor, 1024 tiles, overviews) | 2026‑11‑30 | Sum, peak and bounds match exactly, read in about 0.5 s |
+| Local map frame | One degree of latitude 111.2 km, longitude scaled by cos(latitude) | 2026‑11‑30 | Unit test |
 
 ## Limits
 
-* Flat ground. Hills and valleys steer real plumes, and ALOHA has the same gap.
+* Flat ground in the model. Terrain can be loaded and shown, but hills and valleys
+  do not steer the plume yet.
 * Steady state. No puffs, no wind shifts, no travel time.
 * One source, no deposition, no decay, no dense gas behaviour.
 * Briggs curves are fitted for 100 m to 10 km. Closer than 100 m the model

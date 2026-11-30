@@ -7,22 +7,28 @@ below ends with a check. Nothing is called practical until it passes step 5.
 ## Where it stands
 
 * Steady Gaussian plume on flat ground, one wind for the whole map.
+* Real map location, latitude and longitude entry, and elevation loading with
+  shaded relief (step 1). The model does not use the elevation yet.
 * Grid Bayesian estimate of source position, release rate and wind error.
 * Incident mode for entering reports, test mode for checking against a hidden
   release, a next detector suggestion and a downwind hazard area.
 * Calibrated only against its own simulated releases.
 
-## 1. Real terrain
+## 1. Real terrain (done, display only)
 
 Replace the abstract 8 × 8 km grid with a real elevation map. The planned source
 is the Copernicus DEM GLO-30, a free 30 m global elevation model that covers
 Korea. It is a surface model, so it includes buildings and trees.
 
-* Load a small elevation tile for a chosen area into the page, offline.
-* Show terrain shading under the estimate.
-* Positions in real coordinates instead of km from a corner.
+* Load a small elevation tile for a chosen area into the page, offline. Done,
+  GeoTIFF and ASCII grid in latitude and longitude.
+* Show terrain shading under the estimate. Done.
+* Positions in real coordinates instead of km from a corner. Done for latitude
+  and longitude. Military grid reference (MGRS) entry is still to come.
 
-**Check.** Elevations at a few points match the source data.
+**Check.** Passed on synthetic files in six encodings and on a GDAL Cloud
+Optimized GeoTIFF built like the Copernicus tiles. Still to do: spot check a few
+points of a real Copernicus tile against another viewer.
 
 ## 2. Wind that follows the terrain
 
@@ -75,6 +81,9 @@ area held the true source.
 * Real locations and report formats stay out of this public repository.
 
 ## Smaller items
+
+* MGRS coordinates for report entry and display, since that is how positions are
+  usually passed in the field.
 
 * Confirm the Briggs urban σz coefficient for E‑F against the printed page of the
   1982 handbook (Table 4.5, page 30).
