@@ -1,5 +1,7 @@
 # Source Tracking Simulator
 
+Part of [Army Tools](../README.md).
+
 A browser training toy. A hidden chemical release sits somewhere on an 8 × 8 km
 map. You place detectors, each one sends back a report, and the map shows where
 the release most likely came from, how big the search area is and how strong the

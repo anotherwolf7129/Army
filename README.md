@@ -1,4 +1,34 @@
-# 보호의 열 스트레스 플래너 (Heat Stress Planner for Protective Gear)
+# Army Tools
+
+Small offline tools for CBRN training and planning. Every tool runs on public
+formulas and published tables, and none of them holds unit data.
+
+| Tool | What it does | Runs on | Status |
+| --- | --- | --- | --- |
+| [Heat stress planner](#1-보호의-열-스트레스-플래너-heat-stress-planner-for-protective-gear) | Work/rest cycles, water and crew rotation for work in protective gear, from WBGT and MOPP level | iPhone (Swift) | Prototype awaiting medical review |
+| [Source tracking simulator](plume/README.md) | Place detectors on a map and estimate where a hidden chemical release came from | Any browser | Training toy, synthetic data only |
+
+## Shared rules
+
+* Public sources only. Every number traces back to a cited manual or handbook.
+* Never put unit names, locations, rosters, equipment counts, report formats or
+  photos in these tools, this repo or any chat.
+* No network, no accounts. Nothing leaves the device.
+* Official guidance always wins. These tools support training and planning and
+  never replace doctrine, medical staff or approved systems.
+
+## Tests
+
+```sh
+swift test                             # heat planner core
+node --test plume/plume-core.test.js   # source tracking simulator
+```
+
+Both run in GitHub Actions on every push.
+
+---
+
+## 1. 보호의 열 스트레스 플래너 (Heat Stress Planner for Protective Gear)
 
 An offline iPhone tool for 간부 and the 지휘통제실. It takes the 온도지수 (WBGT, °C),
 the MOPP level and the work intensity, then adds the clothing adjustment from the
@@ -8,14 +38,14 @@ water per hour and the crew needed to keep each decon station staffed.
 > **This is an unverified prototype.** The MND 혹서기 교육지침 always overrides it.
 > Medical staff and the 보안담당관 must review it before it guides any real decision.
 
-## Ground rules
+### Ground rules
 
 * The app holds formulas and public tables only. Never put unit names, locations,
   rosters, equipment counts or photos in the app, this repo or any chat.
 * Station names in the rotation planner are generic labels ("Station 1").
 * No network, no camera, no accounts. Nothing leaves the phone.
 
-## Layout
+### Layout
 
 | Path | What it is |
 | --- | --- |
@@ -26,12 +56,11 @@ water per hour and the crew needed to keep each decon station staffed.
 | `Sources/HeatCore/CycleSchedule.swift` | Work/rest timeline for the timer |
 | `Tests/HeatCoreTests` | Unit tests (run on Linux or macOS) |
 | `App/` | SwiftUI app shell (iOS 17) |
-| `plume/` | Source tracking simulator, a separate browser training toy ([its README](plume/README.md)) |
 
 `HeatCore` has no UI and no Apple-only imports, so `swift test` runs anywhere,
 including the GitHub Actions job in `.github/workflows/test.yml`.
 
-## Running
+### Running
 
 ```sh
 swift test                       # core logic and tests
@@ -45,7 +74,7 @@ so `swift test` works in a new codespace with no setup.
 To install on your own iPhone, pick your device in Xcode and sign with a free
 personal team.
 
-## How the numbers work
+### How the numbers work
 
 1. Convert the reading to °F and add the clothing adjustment.
    MOPP 4 adds 10 °F (about 5.6 °C) for easy work and 20 °F (about 11.1 °C) for
@@ -72,7 +101,7 @@ Design choices that medical staff should confirm:
   earlier four level rule. Units should confirm them against the guideline they
   received.
 
-## Verification log
+### Verification log
 
 `TBMed507.verified` is `false`, and the app shows a red banner, until medical
 staff confirm the check below.
@@ -103,13 +132,13 @@ code now follows it:
 | Korean stage thresholds | | | Not in TB MED 507 |
 | Medical staff sign off | | | |
 
-## Roadmap
+### Roadmap
 
 1. Table logic and tests (this step)
 2. Crew rotation planner and timers (first version included)
 3. Core temperature model based on the Heat Strain Decision Aid
 
-## Sources
+### Sources
 
 * TB MED 507, Heat Stress Control and Heat Casualty Management (12 April 2022),
   [GovInfo](https://www.govinfo.gov/content/pkg/GOVPUB-D101-PURL-gpo216616/pdf/GOVPUB-D101-PURL-gpo216616.pdf)
