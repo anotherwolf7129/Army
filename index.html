@@ -98,6 +98,12 @@
   .filepick small { display: block; color: var(--text-secondary); font-size: 12px; }
   .filepick input { font: inherit; font-size: 13px; max-width: 100%; }
   .hint.warn { color: var(--critical); }
+  .lightwind {
+    max-width: 760px; margin-bottom: 10px; padding: 10px 14px; border-radius: 10px;
+    border: 1px solid var(--critical);
+    background: color-mix(in srgb, var(--critical) 10%, var(--surface-1));
+    font-size: 14px;
+  }
   .steps li { margin: 4px 0; }
   details summary { font-weight: 600; }
   .guide {
@@ -237,7 +243,7 @@
     <section class="panel">
       <h2>Weather</h2>
       <label class="row"><span>Wind comes from <small id="windWords">degrees, 0 = north, 90 = east</small></span><input id="windFrom" type="number" min="0" max="359" step="5" value="250"></label>
-      <label class="row"><span>Wind speed <small>metres per second</small></span><input id="windSpeed" type="number" min="1" max="15" step="0.5" value="3"></label>
+      <label class="row"><span>Wind speed <small>metres per second</small></span><input id="windSpeed" type="number" min="0" max="15" step="0.5" value="3"></label>
       <label class="row"><span>Sky <small>sets how fast the cloud spreads</small></span>
         <select id="sky">
           <option value="strong">Day, strong sun</option>
@@ -247,6 +253,7 @@
           <option value="nightCloudy">Night, cloudy</option>
           <option value="nightClear">Night, clear</option>
         </select></label>
+      <p class="hint warn" id="windWarn" hidden>Under 2 m/s. Light wind wanders, and the estimate is not reliable (see the warning above the map). Speeds under 1 m/s are treated as 1.</p>
       <p class="hint">Use the weather at the time of the reports. One wind for the whole map for now.</p>
     </section>
 
@@ -272,6 +279,7 @@
   </div>
 
   <div>
+    <div class="lightwind" id="lightWind" role="alert" hidden><b>Light wind, estimate not reliable.</b> In a real tracer trial with wind under 2 m/s, the most likely source was 2 to 4 km from the true one and the search area almost never held it. Light wind changes direction, so the source may lie in any direction the wind came from recently. Treat the X and the outline as rough, and get fresh wind readings.</div>
     <div class="guide" id="guide" role="status"></div>
     <div class="mapwrap">
       <canvas id="map" width="760" height="760" aria-label="Map of likely source locations"></canvas>
@@ -663,6 +671,7 @@
   let timer = null;
   function schedule() {
     renderTable();
+    renderLightWind();
     clearTimeout(timer);
     $('status').textContent = state.reports.length ? 'Working out likely sources…' : '';
     timer = setTimeout(run, 30);
@@ -1171,10 +1180,24 @@
     const next = state.hint && state.hint.picks.length
       ? ' The most useful next report would come from the ring marked Try 1.'
       : '';
-    g.textContent = `${lead}Most likely source ${best}. The search area holding 9 chances in 10 is ${area.toFixed(1)} km².${next}`;
+    g.textContent = lightWind()
+      ? `${lead}Most likely source ${best}, but the wind is under 2 m/s, so this is rough. The search area is ${area.toFixed(1)} km² and may well miss the source.${next}`
+      : `${lead}Most likely source ${best}. The search area holding 9 chances in 10 is ${area.toFixed(1)} km².${next}`;
+  }
+
+  // Raw typed wind speed, before the model's 1 m/s floor.
+  function lightWind() {
+    return num('windSpeed', 3) < P.LIGHT_WIND;
+  }
+
+  function renderLightWind() {
+    const on = lightWind();
+    $('lightWind').hidden = !on;
+    $('windWarn').hidden = !on;
   }
 
   function renderStats() {
+    renderLightWind();
     const res = state.result;
     $('truthStat').hidden = !(showTruth() && res);
     if (!res) {
@@ -1191,7 +1214,9 @@
       $('sBestSub').textContent = 'from the bottom left corner. Marked X on the map.';
     }
     $('sArea').textContent = res.levels[0.9].areaKm2.toFixed(1) + ' km²';
-    $('sAreaSub').textContent = `Inside the dashed outline, which holds the source 9 times in 10. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`;
+    $('sAreaSub').textContent = lightWind()
+      ? `Inside the dashed outline. In wind under 2 m/s it rarely holds the source, so treat it as rough. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`
+      : `Inside the dashed outline, which holds the source 9 times in 10. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`;
     $('sQ').textContent = 'about ' + fmtQ(res.q.median) + ' g/s';
     $('sQSub').textContent = `grams per second. Likely between ${fmtQ(res.q.p05)} and ${fmtQ(res.q.p95)}`;
     if (showTruth()) {

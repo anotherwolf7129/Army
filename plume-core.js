@@ -123,6 +123,10 @@
   // ---------------------------------------------------------------------------
 
   const MIN_WIND = 1.0; // Gaussian plume is not meaningful in calm air
+  // Below this mean wind the estimate failed in field data: against Project
+  // Sagebrush Phase 1 it landed 2 to 4 km from the true source and its 90% area
+  // almost never held it (validation/README.md). The page warns below it.
+  const LIGHT_WIND = 2.0;
   const MIN_X = 10; // metres. Below this the concentration is treated as 0.
 
   function windUnitVectors(windFromDeg) {
@@ -690,6 +694,7 @@
     STABILITY_LABELS,
     DEFAULT_SENSOR,
     MODEL_ERROR_LN,
+    LIGHT_WIND,
     suggestStability,
     sigmaFunctions,
     windUnitVectors,
