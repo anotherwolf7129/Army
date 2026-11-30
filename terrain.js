@@ -457,6 +457,38 @@
     return out;
   }
 
+  // A made-up landscape for the built-in example: a winding valley between
+  // ridges about 450 m higher, and a hill to the north east. Not a real place.
+  // Elevation is defined in metres east and north of the centre.
+  function exampleElevation(ex, ny) {
+    const axis = 400 * Math.sin(ex / 1800);
+    const off = Math.abs(ny - axis);
+    const ridge = 450 * Math.min(1, Math.max(0, (off - 600) / 1200));
+    const hill = 250 * Math.exp(-(((ex - 2500) / 700) ** 2 + ((ny - 2300) / 700) ** 2));
+    return 120 + ridge + hill;
+  }
+
+  function syntheticDem({ centerLat = 0, centerLon = 0, size = 12000 } = {}) {
+    const d = 1 / 3600;
+    const k = (Math.PI / 180) * EARTH_RADIUS;
+    const kx = k * Math.cos((centerLat * Math.PI) / 180);
+    const width = Math.ceil(size / (d * kx));
+    const height = Math.ceil(size / (d * k));
+    const lon0 = centerLon - ((width - 1) / 2) * d;
+    const lat0 = centerLat + ((height - 1) / 2) * d;
+    const data = new Float32Array(width * height);
+    for (let r = 0; r < height; r++) {
+      for (let c = 0; c < width; c++) {
+        const ex = (lon0 + c * d - centerLon) * kx;
+        const ny = (lat0 - r * d - centerLat) * k;
+        data[r * width + c] = exampleElevation(ex, ny);
+      }
+    }
+    const dem = finish({ width, height, data, nodata: null, lon0, lat0, dLon: d, dLat: d, notes: ['Synthetic example, not a real place.'] });
+    dem.name = 'example terrain';
+    return dem;
+  }
+
   function formatLatLon(lat, lon, digits = 5) {
     const ns = lat >= 0 ? 'N' : 'S';
     const ew = lon >= 0 ? 'E' : 'W';
@@ -473,6 +505,8 @@
     gridElevation,
     hillshade,
     formatLatLon,
+    exampleElevation,
+    syntheticDem,
     EARTH_RADIUS,
   };
 });

@@ -151,6 +151,8 @@
         <label><input type="radio" name="mode" value="test"> Test against a hidden release</label>
       </div>
       <p class="hint" id="modeHint"></p>
+      <div class="buttons"><button id="loadExample">Load an example</button></div>
+      <p class="hint">Fills in a made-up incident on synthetic terrain at a made-up location, so you can see what the page does.</p>
       <h3>Detector reports</h3>
       <div class="seg" role="radiogroup" aria-label="Report type">
         <label><input type="radio" name="kind" value="binary" checked> Alarm or no alarm</label>
@@ -610,6 +612,52 @@
     newScenario(state.seed); // a test release must sit inside the new map
   }
 
+  // A made-up incident on synthetic terrain, centred at 0° N 0° E so it cannot
+  // be mistaken for a real place. Reports are worked out from a hidden source
+  // with the terrain wind, then entered as if an operator had typed them.
+  function loadExample() {
+    document.querySelector('input[name=mode][value=incident]').checked = true;
+    document.querySelector('input[name=kind][value=binary]').checked = true;
+    $('mapSize').value = '8000';
+    DOMAIN = 8000;
+    $('windFrom').value = '215';
+    $('windSpeed').value = '2.5';
+    $('sky').value = 'nightClear';
+    $('autoStab').checked = true;
+    $('terrain').value = 'open';
+    $('mixDepth').value = '';
+    $('windDirSigma').value = '10';
+    $('threshold').value = '0.1';
+    $('terrainWind').checked = true;
+    $('showWind').checked = true;
+    syncStability();
+    updateWindWords();
+    updateManualBox();
+    state.dem = T.syntheticDem({ centerLat: 0, centerLon: 0, size: 12000 });
+    $('demFile').value = '';
+    $('centerLat').value = '0';
+    $('centerLon').value = '0';
+    state.frame = null;
+    state.lists.incident = [];
+    setFrame(T.makeFrame(0, 0, DOMAIN));
+
+    const tr = currentTransport();
+    const src = { x: 1800, y: 4000 + 400 * Math.sin(-2200 / 1800), q: 200 };
+    const ev = tr.source(src, 0);
+    const thr = 0.1;
+    const points = [];
+    const a = ev.centerline(2600);
+    if (a) points.push({ x: a.x, y: a.y, confirmed: true });
+    const b = ev.centerline(4300);
+    if (b) points.push({ x: b.x + 700 * b.nx, y: b.y + 700 * b.ny });
+    if (a) points.push({ x: a.x - 1600 * a.nx, y: a.y - 1600 * a.ny });
+    state.lists.incident = points.map((p) => {
+      const detected = ev.at(p) >= thr;
+      return { x: p.x, y: p.y, kind: 'binary', origin: 'manual', threshold: thr, detected, confirmed: !!(p.confirmed && detected), seed: 1 };
+    });
+    setMode('incident');
+  }
+
   // ---- inference (debounced, off the input event) -----------------------------
 
   let timer = null;
@@ -862,6 +910,15 @@
     ctx.fillStyle = css('--surface-1');
     ctx.fillRect(0, 0, W, W);
 
+    // Elevation tint (higher ground slightly darker), then shaded relief.
+    if (state.relief) {
+      const z = state.relief.grid.z;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const v of z) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      const span = Math.max(hi - lo, 1);
+      drawField(z, SHADE_N, W, (v) => (Number.isFinite(v) ? [122, 104, 80, Math.round(110 * ((v - lo) / span))] : [0, 0, 0, 0]));
+    }
     // Shaded relief: shadows darken, sunlit slopes lighten.
     if (state.relief) {
       drawField(state.relief.shade, SHADE_N, W, (v) => {
@@ -1016,6 +1073,18 @@
 
     if (terrainActive() && $('showWind').checked) drawWindField(W, dpr);
     drawWindArrow(W, dpr, m);
+
+    // Empty map: say what to do.
+    if (!res && !testing()) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = css('--text-secondary');
+      ctx.font = `600 ${16 * dpr}px system-ui, sans-serif`;
+      ctx.fillText('No reports yet', W / 2, W / 2 - 12 * dpr);
+      ctx.font = `${13 * dpr}px system-ui, sans-serif`;
+      ctx.fillText('Enter a detector report on the left, or press Load an example.', W / 2, W / 2 + 12 * dpr);
+      ctx.restore();
+    }
 
 
 
@@ -1248,6 +1317,7 @@
   });
   document.querySelectorAll('input[name=mode]').forEach((el) => el.addEventListener('change', () => setMode(radio('mode'))));
   $('addAt').addEventListener('click', addAtCoords);
+  $('loadExample').addEventListener('click', loadExample);
   $('posFormat').addEventListener('change', updatePositionInputs);
   $('mapSize').addEventListener('change', () => setDomain(Number($('mapSize').value)));
   $('applyCenter').addEventListener('click', applyCenter);
