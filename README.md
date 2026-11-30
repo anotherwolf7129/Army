@@ -91,8 +91,10 @@ both. Load an elevation file to draw shaded relief and read the elevation under
 the pointer. Moving or resizing the map keeps entered reports at the same place on
 the ground.
 
-The elevation is for reference only so far. The plume model still assumes flat
-ground until the terrain-following wind is added (ROADMAP.md, step 2).
+With elevation loaded and **Let the wind and the plume follow the terrain** ticked
+(the default), the wind bends around hills and along valleys and every plume
+follows it (see Terrain wind below). **Show wind arrows** draws the field. Untick
+the box to compare with flat ground.
 
 **Getting elevation data.** The page reads GeoTIFF and ESRI ASCII grid files in
 latitude and longitude (EPSG:4326), one band, uncompressed, LZW or Deflate. That
@@ -105,7 +107,8 @@ GDAL, for example `gdalwarp -t_srs EPSG:4326 in.tif out.tif`. Use public data
 only (see Ground rules).
 
 **Advanced settings** holds air stability, city or open ground, how much to trust
-the wind report, the assumed release height and the alarm level.
+the wind report, the mixing depth for the terrain wind, the assumed release height
+and the alarm level.
 
 ## How it works
 
@@ -113,9 +116,11 @@ the wind report, the assumed release height and the alarm level.
 | --- | --- |
 | `index.html` | The page. Canvas map, controls and report table |
 | `terrain.js` | Elevation reader (GeoTIFF, ASCII grid), local map frame, shaded relief |
+| `wind.js` | Terrain wind (mass-consistent layer), streamlines, plumes that follow them |
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `test/plume-core.test.js` | Tests, including calibration and hint checks |
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
+| `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
 
@@ -177,14 +182,64 @@ and two random detectors, then added six more either at random or at Try 1.
 
 | Reports | Placement | Median 90% area | Median miss | Truth inside 90% area |
 | --- | --- | --- | --- | --- |
-| Detect / clear | Random | 8.2 km² | 1,076 m | 14 of 14 |
-| Detect / clear | Hint | 2.8 km² | 633 m | 13 of 14 |
-| Reading | Random | 7.0 km² | 1,442 m | 14 of 14 |
-| Reading | Hint | 0.3 km² | 148 m | 11 of 14 |
+| Detect / clear | Random | 9.8 km² | 908 m | 14 of 14 |
+| Detect / clear | Hint | 4.4 km² | 350 m | 14 of 14 |
+| Reading | Random | 8.3 km² | 961 m | 14 of 14 |
+| Reading | Hint | 1.0 km² | 209 m | 14 of 14 |
 
-With readings the hint pins the source to a few hundred metres, but the 90% area
-then holds the truth slightly less often than 90%. The tests check that the hint
-beats random placement for both report types.
+The tests check that the hint beats random placement for both report types.
+
+**Position spread.** The true source can be anywhere inside its grid square, and a
+detector's reported position is never exact. The location answer is therefore
+smoothed by a Gaussian of 100 m or one grid square, whichever is larger. Before
+this, readings plus the hint pinned the source so tightly (0.3 km²) that the 90%
+area held the truth only 11 times in 14. With it, 14 of 14, at the cost of a
+somewhat larger area.
+
+**Terrain wind.** With elevation loaded, the wind is the field closest to the
+reported wind that still conserves mass in a shallow layer of air. The layer's top
+is flat, at the lowest ground on the map plus a mixing depth, so it thins where
+the ground rises.
+
+```
+minimise ∫ h |v − v0|²  subject to  ∇·(h v) = 0
+which gives  v = v0 + ∇λ  with  ∇·(h ∇λ) = −∇·(h v0)
+```
+
+`h` is the layer thickness and `v0` the reported wind. The equation for `λ` is
+solved on a 64 × 64 grid by preconditioned conjugate gradients, with `λ = 0` just
+outside the map so air can enter and leave. Ground that reaches above the layer
+top keeps 5% of the depth, so flow there is strongly blocked but not impossible.
+This is the idea behind diagnostic wind models such as the US Forest Service's
+WindNinja, reduced to a single layer.
+
+The mixing depth decides how much the terrain matters. A shallow layer, typical of
+a clear night, sends air around hills and along valleys. A deep layer, typical of
+a sunny afternoon, lets it pass over them. The default comes from the stability
+class: 1,500 m for A down to 800 m for D, 400 m for E and 200 m for F. These are
+rough assumed values. Daytime mixed layers over land typically grow to between 1
+and 4 km by late afternoon (AMS Glossary of Meteorology), and night layers are
+much shallower. Enter a measured or forecast depth under Advanced settings when
+one is available.
+
+Each plume then follows the streamline from its source, traced in 125 m midpoint
+steps. Distance along the streamline and distance across it replace the straight
+downwind and crosswind distances in the plume formula, and the wind speed is the
+mean along the path. On flat ground the streamline is straight, and the tests
+check that the result is identical to the straight plume.
+
+**Calibration over terrain.** Twenty-four simulated releases on each of two
+synthetic terrains (a winding valley between 450 m ridges, and two isolated
+hills), in stability C to F, starting from a confirmed alarm and adding five
+detectors at the top suggestion. Truth and model share the terrain wind, so this
+checks the estimate, not the wind model.
+
+| Terrain | Reports | Truth inside 90% area | Median miss | Median 90% area |
+| --- | --- | --- | --- | --- |
+| Valley | Alarm or no alarm | 23 of 24 | 520 m | 5.0 km² |
+| Valley | Reading | 23 of 24 | 266 m | 0.9 km² |
+| Hills | Alarm or no alarm | 24 of 24 | 445 m | 6.0 km² |
+| Hills | Reading | 24 of 24 | 263 m | 1.1 km² |
 
 **Hazard area.** 160 sources are drawn from the answer, each with its own rate and
 wind direction. A cell is shaded where at least 10% of those plumes pass the
@@ -203,12 +258,24 @@ hazard level.
 | GeoTIFF reader | Synthetic files from tifffile (none, Deflate with float predictor, LZW with integer predictor, big endian, tiled, pixel is point) | 2026‑11‑30 | Every value matches |
 | GeoTIFF reader on a GDAL COG | A 2400 × 2000 Cloud Optimized GeoTIFF written by GDAL like the Copernicus tiles (Deflate, float predictor, 1024 tiles, overviews) | 2026‑11‑30 | Sum, peak and bounds match exactly, read in about 0.5 s |
 | Local map frame | One degree of latitude 111.2 km, longitude scaled by cos(latitude) | 2026‑11‑30 | Unit test |
+| Terrain wind on flat ground | Reported wind | 2026‑11‑30 | Unchanged to machine precision |
+| Curved plume on flat ground | Straight plume | 2026‑11‑30 | Identical at 800 test points |
+| Mass conservation | Net flux of each cell | 2026‑11‑30 | Below 10⁻⁵ of one face's flux |
+| Terrain wind behaviour | Hill and valley tests | 2026‑11‑30 | Shallow layer goes round a hill and turns along a valley, deep layer goes over |
+| Terrain wind against measured wind | | | Not done. Needs field data |
 
 ## Limits
 
-* Flat ground in the model. Terrain can be loaded and shown, but hills and valleys
-  do not steer the plume yet.
+* The terrain wind is a single shallow layer with a flat top. It catches flow
+  round hills and along valleys, but not slope winds at night, flow separation
+  behind ridges, or wind that changes with height. It has not been compared with
+  measured wind.
+* One wind report drives the whole field. Several stations would do much better
+  (ROADMAP.md, step 3).
 * Steady state. No puffs, no wind shifts, no travel time.
+* With terrain on, an update takes about a second, because every possible source
+  traces its own streamline. Moving the work off the page's main thread is on the
+  roadmap.
 * One source, no deposition, no decay, no dense gas behaviour.
 * Briggs curves are fitted for 100 m to 10 km. Closer than 100 m the model
   extrapolates.

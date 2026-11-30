@@ -1,0 +1,301 @@
+/*
+ * wind.js
+ *
+ * Wind that follows terrain, and a plume that follows the wind.
+ *
+ * The wind is a mass-consistent field for a shallow layer of air whose top is
+ * flat, at the lowest ground on the map plus a mixing depth. Where the ground
+ * rises the layer gets thinner. The field is the one closest to the reported
+ * wind that still conserves mass in that layer:
+ *
+ *   minimise  ∫ h |v − v0|²   subject to   ∇·(h v) = 0
+ *   which gives  v = v0 + ∇λ,   ∇·(h ∇λ) = −∇·(h v0)
+ *
+ * This is the same idea as diagnostic models such as WindNinja, reduced to one
+ * layer. A shallow layer (a stable night) sends air around ridges and along
+ * valleys. A deep layer (a sunny afternoon) lets it pass over them. It is a
+ * simplification and has not been validated against measured wind.
+ *
+ * The plume then follows the streamline from the source. Distance along the
+ * streamline and distance across it replace the straight-line downwind and
+ * crosswind distances in the Gaussian plume. On flat ground the streamline is
+ * straight and the result is exactly the straight plume.
+ *
+ * No dependencies beyond plume-core.js. Loads as a plain <script>
+ * (window.Wind) or with require() in Node.
+ */
+(function (root, factory) {
+  const P = typeof module === 'object' && module.exports ? require('./plume-core.js') : root.PlumeCore;
+  const api = factory(P);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.Wind = api;
+})(typeof self !== 'undefined' ? self : this, function (P) {
+  'use strict';
+
+  // Assumed mixing depth by stability class, in metres. Daytime mixed layers
+  // over land are typically one to a few kilometres deep, night-time stable
+  // layers a few hundred metres or less. These are rough defaults to be
+  // replaced by a measured or forecast value when one is available.
+  const DEFAULT_DEPTH = { A: 1500, 'A-B': 1400, B: 1300, 'B-C': 1200, C: 1100, 'C-D': 900, D: 800, E: 400, F: 200 };
+
+  function defaultDepth(stability) {
+    return DEFAULT_DEPTH[stability] || 800;
+  }
+
+  // Layer thickness over each cell. Cells with no elevation get the full depth.
+  // Ground above the lid still gets a thin layer so flow is strongly blocked
+  // there but the problem stays well posed.
+  function layerThickness(z, depth) {
+    let zmin = Infinity;
+    for (const v of z) if (Number.isFinite(v) && v < zmin) zmin = v;
+    if (!Number.isFinite(zmin)) zmin = 0;
+    const lid = zmin + depth;
+    const hMin = 0.05 * depth;
+    const h = new Float64Array(z.length);
+    for (let k = 0; k < z.length; k++) h[k] = Number.isFinite(z[k]) ? Math.max(hMin, lid - z[k]) : depth;
+    return { h, zmin, lid };
+  }
+
+  // Solve for the adjusted wind on an n × n grid of cells (row 0 south).
+  // Boundary: λ = 0 just outside the map, so air may enter and leave freely.
+  function solveWind({ z, n, cell, depth, windFrom, windSpeed, tol = 1e-8, maxIter = 4000 }) {
+    const N = n * n;
+    const { h, zmin, lid } = layerThickness(z, depth);
+    const phi = ((windFrom + 180) * Math.PI) / 180;
+    const v0x = windSpeed * Math.sin(phi);
+    const v0y = windSpeed * Math.cos(phi);
+
+    // Face thickness: east face of each cell (he) and north face (hn).
+    // Faces on the map edge use the cell's own thickness.
+    const he = new Float64Array(N);
+    const hn = new Float64Array(N);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        he[k] = i < n - 1 ? 0.5 * (h[k] + h[k + 1]) : h[k];
+        hn[k] = j < n - 1 ? 0.5 * (h[k] + h[k + n]) : h[k];
+      }
+    }
+    const hw = (k, i) => (i > 0 ? he[k - 1] : h[k]);
+    const hs = (k, j) => (j > 0 ? hn[k - n] : h[k]);
+
+    // M λ = b with M λ_k = Σ faces h_f (λ_k − λ_neighbour), λ = 0 outside,
+    // and b_k = cell · Σ faces h_f (v0 · outward normal).
+    const b = new Float64Array(N);
+    const diag = new Float64Array(N);
+    let bNorm = 0;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        b[k] = cell * (he[k] * v0x - hw(k, i) * v0x + hn[k] * v0y - hs(k, j) * v0y);
+        diag[k] = he[k] + hw(k, i) + hn[k] + hs(k, j);
+        bNorm += b[k] * b[k];
+      }
+    }
+    const apply = (x, out) => {
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const k = j * n + i;
+          const e = i < n - 1 ? x[k + 1] : 0;
+          const w = i > 0 ? x[k - 1] : 0;
+          const no = j < n - 1 ? x[k + n] : 0;
+          const so = j > 0 ? x[k - n] : 0;
+          out[k] = diag[k] * x[k] - he[k] * e - hw(k, i) * w - hn[k] * no - hs(k, j) * so;
+        }
+      }
+    };
+
+    // Preconditioned conjugate gradient (Jacobi).
+    const lam = new Float64Array(N);
+    let iterations = 0;
+    let rel = 0;
+    if (bNorm > 0) {
+      const r = Float64Array.from(b);
+      const zv = new Float64Array(N);
+      const p = new Float64Array(N);
+      const Ap = new Float64Array(N);
+      for (let k = 0; k < N; k++) zv[k] = r[k] / diag[k];
+      p.set(zv);
+      let rz = 0;
+      for (let k = 0; k < N; k++) rz += r[k] * zv[k];
+      const stop = tol * tol * bNorm;
+      for (iterations = 0; iterations < maxIter; iterations++) {
+        apply(p, Ap);
+        let pAp = 0;
+        for (let k = 0; k < N; k++) pAp += p[k] * Ap[k];
+        const alpha = rz / pAp;
+        let rr = 0;
+        for (let k = 0; k < N; k++) {
+          lam[k] += alpha * p[k];
+          r[k] -= alpha * Ap[k];
+          rr += r[k] * r[k];
+        }
+        if (rr < stop) {
+          iterations++;
+          break;
+        }
+        for (let k = 0; k < N; k++) zv[k] = r[k] / diag[k];
+        let rzNew = 0;
+        for (let k = 0; k < N; k++) rzNew += r[k] * zv[k];
+        const beta = rzNew / rz;
+        rz = rzNew;
+        for (let k = 0; k < N; k++) p[k] = zv[k] + beta * p[k];
+      }
+      let rr = 0;
+      for (let k = 0; k < N; k++) rr += r[k] * r[k];
+      rel = Math.sqrt(rr / bNorm);
+    }
+
+    // Cell-centre velocity, v = v0 + ∇λ, central differences with λ = 0 outside.
+    const u = new Float64Array(N);
+    const v = new Float64Array(N);
+    const L = (i, j) => (i < 0 || j < 0 || i >= n || j >= n ? 0 : lam[j * n + i]);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        u[k] = v0x + (L(i + 1, j) - L(i - 1, j)) / (2 * cell);
+        v[k] = v0y + (L(i, j + 1) - L(i, j - 1)) / (2 * cell);
+      }
+    }
+
+    // Largest net flux out of any cell, relative to the flux the reported wind
+    // carries through one face. Near zero means mass is conserved.
+    let divMax = 0;
+    const ref = windSpeed * depth * cell || 1;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const fe = he[k] * (v0x * cell + (L(i + 1, j) - L(i, j)));
+        const fw = hw(k, i) * (v0x * cell + (L(i, j) - L(i - 1, j)));
+        const fn = hn[k] * (v0y * cell + (L(i, j + 1) - L(i, j)));
+        const fs = hs(k, j) * (v0y * cell + (L(i, j) - L(i, j - 1)));
+        divMax = Math.max(divMax, Math.abs(fe - fw + fn - fs) / ref);
+      }
+    }
+
+    return { n, cell, size: n * cell, u, v, h, zmin, lid, depth, windFrom, windSpeed, iterations, residual: rel, divMax };
+  }
+
+  // Bilinear wind at a point. Outside the map the edge value is used.
+  function windAt(f, x, y) {
+    const n = f.n;
+    const fx = Math.max(0, Math.min(n - 1, x / f.cell - 0.5));
+    const fy = Math.max(0, Math.min(n - 1, y / f.cell - 0.5));
+    const i0 = Math.min(n - 2, Math.floor(fx));
+    const j0 = Math.min(n - 2, Math.floor(fy));
+    const ax = fx - i0;
+    const ay = fy - j0;
+    const k = j0 * n + i0;
+    const mix = (a) => (a[k] * (1 - ax) + a[k + 1] * ax) * (1 - ay) + (a[k + n] * (1 - ax) + a[k + n + 1] * ax) * ay;
+    return { u: mix(f.u), v: mix(f.v) };
+  }
+
+  // Follow the wind from (x0, y0) until it leaves the map. Midpoint (RK2)
+  // steps of fixed length. Returns points with arc length s and travel time t.
+  function trace(f, x0, y0, { step = f.cell, maxLen = 3 * f.size, minSpeed = 0.05 } = {}) {
+    const xs = [x0];
+    const ys = [y0];
+    const ss = [0];
+    const ts = [0];
+    let x = x0;
+    let y = y0;
+    let s = 0;
+    let t = 0;
+    while (s < maxLen) {
+      const a = windAt(f, x, y);
+      const sa = Math.hypot(a.u, a.v);
+      if (sa < minSpeed) break;
+      const mx = x + 0.5 * step * (a.u / sa);
+      const my = y + 0.5 * step * (a.v / sa);
+      const m = windAt(f, mx, my);
+      const sm = Math.hypot(m.u, m.v);
+      if (sm < minSpeed) break;
+      x += step * (m.u / sm);
+      y += step * (m.v / sm);
+      s += step;
+      t += step / sm;
+      xs.push(x);
+      ys.push(y);
+      ss.push(s);
+      ts.push(t);
+      if (x < 0 || y < 0 || x > f.size || y > f.size) break;
+    }
+    return { x: Float64Array.from(xs), y: Float64Array.from(ys), s: Float64Array.from(ss), t: Float64Array.from(ts) };
+  }
+
+  // A source whose plume follows the streamline from it.
+  function streamSource(f, src, sig, H) {
+    const tr = trace(f, src.x, src.y);
+    const m = tr.x.length;
+    return {
+      path: tr,
+      at(p) {
+        if (m < 2) return 0;
+        let best = Infinity;
+        let along = 0;
+        let time = 0;
+        for (let i = 0; i < m - 1; i++) {
+          const ax = tr.x[i];
+          const ay = tr.y[i];
+          const dx = tr.x[i + 1] - ax;
+          const dy = tr.y[i + 1] - ay;
+          const L2 = dx * dx + dy * dy;
+          let q = ((p.x - ax) * dx + (p.y - ay) * dy) / L2;
+          if (q < 0) q = 0; // nothing upwind of the source
+          if (q > 1 && i < m - 2) q = 1; // the last segment extends as a ray
+          const ex = ax + q * dx - p.x;
+          const ey = ay + q * dy - p.y;
+          const d2 = ex * ex + ey * ey;
+          if (d2 < best) {
+            best = d2;
+            const L = Math.sqrt(L2);
+            along = tr.s[i] + q * L;
+            time = tr.t[i] + q * (tr.t[i + 1] - tr.t[i]);
+          }
+        }
+        if (!(time > 0)) return 0;
+        return P.plumeValue(src.q, along, Math.sqrt(best), along / time, sig, H);
+      },
+      centerline(down) {
+        if (m < 2 || down > tr.s[m - 1]) return null;
+        let i = 0;
+        while (i < m - 2 && tr.s[i + 1] < down) i++;
+        const L = tr.s[i + 1] - tr.s[i];
+        const q = (down - tr.s[i]) / L;
+        const tx = (tr.x[i + 1] - tr.x[i]) / L;
+        const ty = (tr.y[i + 1] - tr.y[i]) / L;
+        // Same handedness as the flat plume's crosswind vector.
+        return { x: tr.x[i] + q * (tr.x[i + 1] - tr.x[i]), y: tr.y[i] + q * (tr.y[i + 1] - tr.y[i]), nx: ty, ny: -tx };
+      },
+    };
+  }
+
+  // Transport over terrain. grid is { z, n, cell } from Terrain.gridElevation,
+  // row 0 south. Fields for each wind offset are solved once and kept.
+  function terrainTransport(met, grid, { depth } = {}) {
+    const d = depth || defaultDepth(met.stability);
+    const sig = P.sigmaFunctions(met.stability, met.terrain);
+    const H = met.releaseHeight || 0;
+    const fields = new Map();
+    const fieldFor = (off) => {
+      const key = off.toFixed(4);
+      let f = fields.get(key);
+      if (!f) {
+        f = solveWind({ z: grid.z, n: grid.n, cell: grid.cell, depth: d, windFrom: met.windFrom + off, windSpeed: met.windSpeed });
+        fields.set(key, f);
+      }
+      return f;
+    };
+    return {
+      kind: 'terrain',
+      met,
+      depth: d,
+      field: fieldFor,
+      source(src, off = 0) {
+        return streamSource(fieldFor(off), src, sig, H);
+      },
+    };
+  }
+
+  return { DEFAULT_DEPTH, defaultDepth, layerThickness, solveWind, windAt, trace, streamSource, terrainTransport };
+});
