@@ -26,6 +26,7 @@ water per hour and the crew needed to keep each decon station staffed.
 | `Sources/HeatCore/CycleSchedule.swift` | Work/rest timeline for the timer |
 | `Tests/HeatCoreTests` | Unit tests (run on Linux or macOS) |
 | `App/` | SwiftUI app shell (iOS 17) |
+| `plume/` | Source tracking simulator, a separate browser training toy ([its README](plume/README.md)) |
 
 `HeatCore` has no UI and no Apple-only imports, so `swift test` runs anywhere,
 including the GitHub Actions job in `.github/workflows/test.yml`.

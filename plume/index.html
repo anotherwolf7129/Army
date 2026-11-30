@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source Tracking Simulator</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e2e2de;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #257de0;
+    --hazard: #f47230;
+    --critical: #ec4647;
+    --neutral-mark: #8a8a8a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #303030;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --accent: #338ced;
+      --hazard: #e76624;
+      --critical: #eb6263;
+      --neutral-mark: #8a8a8a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    background: var(--surface-0);
+    color: var(--text-primary);
+  }
+  header { padding: 18px 24px 10px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 650; }
+  header p { margin: 4px 0 0; color: var(--text-secondary); max-width: 880px; }
+  .banner {
+    margin: 10px 24px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--critical);
+    border-radius: 8px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--critical) 8%, var(--surface-1));
+    font-size: 13px;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 320px minmax(0, 1fr);
+    gap: 18px;
+    padding: 16px 24px 32px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .panel + .panel { margin-top: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; color: var(--text-secondary); }
+  label.row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; margin: 7px 0; }
+  label.row span small { display: block; color: var(--text-secondary); font-size: 12px; }
+  input[type=number], select {
+    width: 100%; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface-0); color: var(--text-primary); font: inherit;
+  }
+  .seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; margin: 8px 0; }
+  .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; font-size: 13px; }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--accent); color: #fff; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 7px 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button {
+    font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:hover { filter: brightness(0.97); }
+  .hint { color: var(--text-secondary); font-size: 12px; margin: 6px 0 0; }
+  .hint.warn { color: var(--critical); }
+  .mapwrap { position: relative; width: 100%; max-width: 760px; }
+  canvas#map { width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-1); cursor: crosshair; }
+  .tooltip {
+    position: absolute; pointer-events: none; display: none; z-index: 2;
+    background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+    white-space: nowrap;
+  }
+  .tooltip b { font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0 0; font-size: 12px; color: var(--text-secondary); align-items: center; }
+  .legend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -3px; margin-right: 5px; }
+  .legend .ramp { width: 60px; background: linear-gradient(90deg, #cce3fd, #519ced, #0e3d7e); }
+  @media (prefers-color-scheme: dark) { .legend .ramp { background: linear-gradient(90deg, #0f4a96, #338ced, #b6d5f8); } }
+  .legend svg { vertical-align: -3px; margin-right: 5px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 14px; max-width: 760px; }
+  .stat { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .stat .k { color: var(--text-secondary); font-size: 12px; }
+  .stat .v { font-size: 18px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .s { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 12px; }
+  td button { padding: 2px 7px; font-size: 12px; }
+  .status { font-size: 12px; color: var(--text-secondary); min-height: 18px; margin-top: 6px; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+  details p { color: var(--text-secondary); font-size: 13px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Source Tracking Simulator</h1>
+  <p>A hidden chemical release sits somewhere on an 8 × 8 km map. Click the map to place detectors. Each one sends back a report, and the map updates with where the release most likely came from.</p>
+</header>
+<div class="banner">Training toy with synthetic data. Flat ground, steady wind, one continuous ground level release. Never use it for a real incident or with real unit locations.</div>
+
+<main>
+  <div>
+    <section class="panel">
+      <h2>Weather report</h2>
+      <label class="row"><span>Wind from <small>degrees, 0 = north</small></span><input id="windFrom" type="number" min="0" max="359" step="5" value="250"></label>
+      <label class="row"><span>Wind speed <small>m/s</small></span><input id="windSpeed" type="number" min="1" max="15" step="0.5" value="3"></label>
+      <label class="row"><span>Sky</span>
+        <select id="sky">
+          <option value="strong">Day, strong sun</option>
+          <option value="moderate" selected>Day, moderate sun</option>
+          <option value="slight">Day, weak sun</option>
+          <option value="overcast">Heavy overcast</option>
+          <option value="nightCloudy">Night, cloudy</option>
+          <option value="nightClear">Night, clear</option>
+        </select></label>
+      <label class="row"><span>Stability <small id="stabHint"></small></span><select id="stability"></select></label>
+      <label class="check"><input id="autoStab" type="checkbox" checked> Set stability from wind and sky</label>
+      <label class="row"><span>Ground</span>
+        <select id="terrain"><option value="open">Open country</option><option value="urban">Urban</option></select></label>
+      <label class="row"><span>Wind report error <small>± degrees, 1σ</small></span><input id="windDirSigma" type="number" min="0" max="30" step="1" value="10"></label>
+    </section>
+
+    <section class="panel">
+      <h2>Hidden release</h2>
+      <label class="row"><span>Release rate <small>g/s</small></span><input id="trueQ" type="number" min="1" max="5000" step="10" value="200"></label>
+      <label class="row"><span>Release height <small>m</small></span><input id="releaseHeight" type="number" min="0" max="50" step="1" value="0"></label>
+      <div class="buttons">
+        <button id="newScenario" class="primary">New hidden release</button>
+        <button id="reveal">Reveal truth</button>
+      </div>
+      <p class="hint" id="seedHint"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Detector reports</h2>
+      <div class="seg" role="radiogroup" aria-label="Report type">
+        <label><input type="radio" name="kind" value="binary" checked> Detect / clear</label>
+        <label><input type="radio" name="kind" value="reading"> Reading</label>
+      </div>
+      <label class="row"><span>Alarm level <small>mg/m³</small></span><input id="threshold" type="number" min="0.001" step="0.05" value="0.1"></label>
+      <div class="seg" role="radiogroup" aria-label="Report source">
+        <label><input type="radio" name="source" value="sim" checked> Simulated</label>
+        <label><input type="radio" name="source" value="manual"> I enter it</label>
+      </div>
+      <div id="manualBox" hidden>
+        <label class="row" id="manualReadingRow"><span>Reading <small>mg/m³</small></span><input id="manualValue" type="number" min="0" step="0.01" value="0.5"></label>
+        <label class="check" id="manualBinaryRow"><input id="manualDetected" type="checkbox" checked> Detected</label>
+        <p class="hint">Set the value, then click the map where the report came from.</p>
+      </div>
+      <div class="buttons">
+        <button id="randomDetectors">Drop 6 random detectors</button>
+        <button id="undo">Undo</button>
+        <button id="clear">Clear</button>
+      </div>
+      <p class="hint">Click the map to add a detector. Click an existing one to remove it.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Display</h2>
+      <label class="check"><input id="showHazard" type="checkbox"> Downwind hazard area</label>
+      <label class="row"><span>Hazard level <small>mg/m³</small></span><input id="hazardLevel" type="number" min="0.001" step="0.05" value="0.5"></label>
+      <p class="hint">Shades where the predicted concentration passes the hazard level in at least 10% of likely scenarios.</p>
+    </section>
+  </div>
+
+  <div>
+    <div class="mapwrap">
+      <canvas id="map" width="760" height="760" aria-label="Map of likely source locations"></canvas>
+      <div class="tooltip" id="tip"></div>
+    </div>
+    <div class="legend" id="legend">
+      <span><span class="sw ramp"></span>Likely source (stronger = more likely)</span>
+      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2"/></svg>50% region</span>
+      <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>90% region</span>
+      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="var(--critical)" stroke="var(--surface-1)" stroke-width="2"/></svg>Detected</span>
+      <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--neutral-mark)" stroke-width="2"/></svg>Clear</span>
+      <span><svg width="14" height="14"><path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" stroke-width="2"/></svg>Best estimate</span>
+      <span id="legendHazard" hidden><span class="sw" style="background:var(--hazard);opacity:.55"></span>Hazard area</span>
+      <span id="legendTruth" hidden><svg width="14" height="14"><path d="M7 1 L8.8 5.2 L13.3 5.5 L9.8 8.4 L10.9 12.8 L7 10.4 L3.1 12.8 L4.2 8.4 L0.7 5.5 L5.2 5.2 Z" fill="currentColor"/></svg>True source and plume</span>
+    </div>
+    <div class="status" id="status"></div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Best estimate</div><div class="v" id="sBest">–</div><div class="s" id="sBestSub"></div></div>
+      <div class="stat"><div class="k">90% search area</div><div class="v" id="sArea">–</div><div class="s" id="sAreaSub"></div></div>
+      <div class="stat"><div class="k">Release rate</div><div class="v" id="sQ">–</div><div class="s" id="sQSub"></div></div>
+      <div class="stat" id="truthStat" hidden><div class="k">Against the truth</div><div class="v" id="sErr">–</div><div class="s" id="sErrSub"></div></div>
+    </div>
+
+    <section class="panel" style="margin-top:14px; max-width:760px">
+      <h2>Reports</h2>
+      <table>
+        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Report</th><th>Source</th><th></th></tr></thead>
+        <tbody id="reportRows"><tr><td colspan="6" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="panel" style="margin-top:14px; max-width:760px">
+      <details>
+        <summary>How it works</summary>
+        <p>The forward model is a steady Gaussian plume with ground reflection. Plume width and depth follow the Briggs (1973) formulas for open country and urban ground, picked by Pasquill stability class (Hanna, Briggs and Hosker 1982, Tables 4.1 and 4.5).</p>
+        <p>The search tries every 125 m cell as the source, every release rate on a log scale from 0.1 to 10,000 g/s, and several wind directions around the reported one. Each combination is scored by how well its predicted concentrations match the reports. The scores become probabilities, and the shading shows the total for each cell.</p>
+        <p>The scoring allows for detector noise and for the plume model itself being off by about a factor of two. That keeps the 90% region honest. In tests it held the true source in about 9 of 10 random scenarios.</p>
+        <p>Not modelled yet: hills and valleys, wind that changes over time, puff releases, deposition and decay.</p>
+      </details>
+    </section>
+  </div>
+</main>
+
+<script src="plume-core.js"></script>
+<script>
+(function () {
+  'use strict';
+  const P = window.PlumeCore;
+  const DOMAIN = 8000;
+  const GRID = 64;
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('map');
+  const ctx = canvas.getContext('2d');
+  const tip = $('tip');
+
+  // Sequential blue ramp, light to dark (validated default palette).
+  const BLUE = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
+  const BLUE_RGB = BLUE.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+
+  const state = {
+    seed: 1,
+    scenario: null,
+    reports: [], // {x, y, kind, origin:'sim'|'manual', seed, value?, detected?, threshold?}
+    result: null,
+    hazard: null,
+    reveal: false,
+    hover: null,
+  };
+
+  // ---- inputs ---------------------------------------------------------------
+
+  for (const c of P.STABILITY_CLASSES) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = P.STABILITY_LABELS[c];
+    $('stability').appendChild(o);
+  }
+
+  function num(id, fallback) {
+    const v = parseFloat($(id).value);
+    return Number.isFinite(v) ? v : fallback;
+  }
+  function radio(name) {
+    return document.querySelector(`input[name=${name}]:checked`).value;
+  }
+
+  function syncStability() {
+    const s = P.suggestStability({ windSpeed: num('windSpeed', 3), condition: $('sky').value });
+    if ($('autoStab').checked) $('stability').value = s.cls;
+    $('stability').disabled = $('autoStab').checked;
+    $('stabHint').textContent = s.assumed ? 'night, wind under 2 m/s: assumed F' : 'table suggests ' + s.cls;
+    $('stabHint').parentElement.classList.toggle('warn', s.assumed);
+  }
+
+  function met() {
+    return {
+      windFrom: ((num('windFrom', 250) % 360) + 360) % 360,
+      windSpeed: Math.max(1, num('windSpeed', 3)),
+      stability: $('stability').value,
+      terrain: $('terrain').value,
+      releaseHeight: Math.max(0, num('releaseHeight', 0)),
+      windDirSigma: Math.max(0, num('windDirSigma', 10)),
+    };
+  }
+
+  // ---- scenario and reports ---------------------------------------------------
+
+  function newScenario(seed) {
+    state.seed = seed;
+    const rng = P.mulberry32(seed);
+    state.scenario = P.makeScenario({ domain: DOMAIN, met: met(), q: num('trueQ', 200), rng });
+    state.reveal = false;
+    $('seedHint').textContent = 'Scenario #' + seed + '. Same number, same hidden release.';
+    regenerate();
+  }
+
+  // Simulated reports are recomputed from the truth whenever the weather or
+  // the release changes, so the controls always describe what produced them.
+  function regenerate() {
+    const m = met();
+    // Keep the hidden wind error, but follow the current release rate.
+    state.scenario.source.q = num('trueQ', 200);
+    for (const r of state.reports) {
+      if (r.origin !== 'sim') continue;
+      const rng = P.mulberry32(r.seed);
+      const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold }, rng);
+      r.value = rep.value;
+      r.detected = rep.detected;
+    }
+    schedule();
+  }
+
+  function addReport(x, y) {
+    const kind = radio('kind');
+    const origin = radio('source');
+    const threshold = Math.max(1e-4, num('threshold', 0.1));
+    const r = { x, y, kind, origin, threshold, seed: (Math.random() * 2 ** 31) | 0 };
+    if (origin === 'manual') {
+      if (kind === 'reading') r.value = Math.max(0, num('manualValue', 0));
+      else r.detected = $('manualDetected').checked;
+      state.reports.push(r);
+      schedule();
+    } else {
+      state.reports.push(r);
+      regenerate();
+    }
+  }
+
+  // ---- inference (debounced, off the input event) -----------------------------
+
+  let timer = null;
+  function schedule() {
+    renderTable();
+    clearTimeout(timer);
+    $('status').textContent = state.reports.length ? 'Working out likely sources…' : '';
+    timer = setTimeout(run, 30);
+  }
+
+  function run() {
+    const t0 = performance.now();
+    const m = met();
+    if (state.reports.length === 0) {
+      state.result = null;
+      state.hazard = null;
+    } else {
+      state.result = P.infer(state.reports, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7 });
+      state.hazard = $('showHazard').checked
+        ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))
+        : null;
+    }
+    const ms = performance.now() - t0;
+    $('status').textContent = state.reports.length
+      ? `${state.reports.length} report${state.reports.length > 1 ? 's' : ''}, updated in ${ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'}.`
+      : 'No reports yet. Click the map or drop random detectors to start.';
+    draw();
+    renderStats();
+  }
+
+  // ---- drawing ------------------------------------------------------------------
+
+  function css(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function sizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(rect.width * dpr);
+    if (canvas.width !== w) {
+      canvas.width = w;
+      canvas.height = w;
+    }
+    return { W: w, dpr };
+  }
+
+  function toPx(x, y, W) {
+    return [(x / DOMAIN) * W, W - (y / DOMAIN) * W];
+  }
+
+  function rampColor(t) {
+    const f = Math.max(0, Math.min(1, t)) * (BLUE_RGB.length - 1);
+    const i = Math.floor(f);
+    const j = Math.min(BLUE_RGB.length - 1, i + 1);
+    const a = f - i;
+    return BLUE_RGB[i].map((c, k) => Math.round(c + (BLUE_RGB[j][k] - c) * a));
+  }
+
+  const off = document.createElement('canvas');
+
+  function drawField(field, n, W, colorFn) {
+    off.width = n;
+    off.height = n;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(n, n);
+    for (let iy = 0; iy < n; iy++) {
+      for (let ix = 0; ix < n; ix++) {
+        const c = colorFn(field[iy * n + ix]);
+        const o = ((n - 1 - iy) * n + ix) * 4; // flip so north is up
+        img.data[o] = c[0];
+        img.data[o + 1] = c[1];
+        img.data[o + 2] = c[2];
+        img.data[o + 3] = c[3];
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, W);
+  }
+
+  // Outline of the cells whose posterior is at or above `threshold`.
+  function drawRegion(post, n, W, threshold, dashed, color, dpr) {
+    const s = W / n;
+    const inside = (ix, iy) => ix >= 0 && iy >= 0 && ix < n && iy < n && post[iy * n + ix] >= threshold;
+    ctx.beginPath();
+    for (let iy = 0; iy < n; iy++) {
+      for (let ix = 0; ix < n; ix++) {
+        if (!inside(ix, iy)) continue;
+        const x0 = ix * s;
+        const y0 = W - (iy + 1) * s;
+        if (!inside(ix, iy + 1)) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + s, y0); }
+        if (!inside(ix, iy - 1)) { ctx.moveTo(x0, y0 + s); ctx.lineTo(x0 + s, y0 + s); }
+        if (!inside(ix - 1, iy)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + s); }
+        if (!inside(ix + 1, iy)) { ctx.moveTo(x0 + s, y0); ctx.lineTo(x0 + s, y0 + s); }
+      }
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash(dashed ? [5 * dpr, 4 * dpr] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function drawWindArrow(W, dpr, m) {
+    const v = P.windUnitVectors(m.windFrom);
+    const cx = W - 52 * dpr;
+    const cy = 52 * dpr;
+    const L = 26 * dpr;
+    ctx.save();
+    ctx.fillStyle = css('--surface-1');
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = css('--text-primary');
+    ctx.fillStyle = css('--text-primary');
+    ctx.lineWidth = 2 * dpr;
+    const x1 = cx - v.dx * L, y1 = cy + v.dy * L;
+    const x2 = cx + v.dx * L, y2 = cy - v.dy * L;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 9 * dpr * Math.cos(ang - 0.45), y2 - 9 * dpr * Math.sin(ang - 0.45));
+    ctx.lineTo(x2 - 9 * dpr * Math.cos(ang + 0.45), y2 - 9 * dpr * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = `${11 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = css('--text-secondary');
+    ctx.fillText('wind ' + m.windSpeed + ' m/s', cx, cy + 37 * dpr);
+    ctx.fillText('N', cx, cy - 30 * dpr);
+    ctx.restore();
+  }
+
+  function star(x, y, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const rad = i % 2 ? r * 0.45 : r;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      ctx.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a));
+    }
+    ctx.closePath();
+  }
+
+  function draw() {
+    const { W } = sizeCanvas();
+    const dpr = W / canvas.getBoundingClientRect().width;
+    const m = met();
+    ctx.clearRect(0, 0, W, W);
+    ctx.fillStyle = css('--surface-1');
+    ctx.fillRect(0, 0, W, W);
+
+    // 1 km grid
+    ctx.strokeStyle = css('--grid');
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath();
+    for (let k = 1000; k < DOMAIN; k += 1000) {
+      const p = (k / DOMAIN) * W;
+      ctx.moveTo(p, 0); ctx.lineTo(p, W);
+      ctx.moveTo(0, p); ctx.lineTo(W, p);
+    }
+    ctx.stroke();
+
+    const res = state.result;
+    if (res) {
+      // Shade by how many times more likely a cell is than a uniform guess.
+      // A flat answer stays faint instead of filling the map.
+      const N = res.posterior.length;
+      let max = 0;
+      for (const v of res.posterior) if (v > max) max = v;
+      const top = Math.log(Math.max(max * N, 30));
+      const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      drawField(res.posterior, res.n, W, (v) => {
+        const ratio = v * N;
+        if (ratio <= 1) return [0, 0, 0, 0];
+        const t = Math.min(1, Math.log(ratio) / top);
+        // Light mode: likely = darker blue. Dark mode: likely = brighter blue.
+        const c = rampColor(dark ? 0.85 - 0.75 * t : 0.15 + 0.85 * t);
+        return [c[0], c[1], c[2], Math.round(255 * 0.9 * Math.pow(t, 0.8))];
+      });
+      drawRegion(res.posterior, res.n, W, res.levels[0.9].threshold, true, css('--text-primary'), dpr);
+      drawRegion(res.posterior, res.n, W, res.levels[0.5].threshold, false, css('--text-primary'), dpr);
+    }
+
+    if (state.hazard && res) {
+      const hz = css('--hazard');
+      const rgb = [1, 3, 5].map((i) => parseInt(hz.slice(i, i + 2), 16));
+      ctx.save();
+      drawField(state.hazard, res.n, W, (v) => (v >= 0.1 ? [rgb[0], rgb[1], rgb[2], Math.round(255 * (0.15 + 0.45 * v))] : [0, 0, 0, 0]));
+      ctx.restore();
+    }
+
+    // Truth: plume outline at the alarm level, and the source.
+    if (state.reveal && state.scenario) {
+      const tm = P.trueMet(state.scenario, m);
+      const n = 128;
+      const thr = Math.max(1e-4, num('threshold', 0.1));
+      const inside = new Float64Array(n * n);
+      const cell = DOMAIN / n;
+      for (let iy = 0; iy < n; iy++)
+        for (let ix = 0; ix < n; ix++)
+          inside[iy * n + ix] = P.concentrationAt(state.scenario.source, { x: (ix + 0.5) * cell, y: (iy + 0.5) * cell }, tm) >= thr ? 1 : 0;
+      drawRegion(inside, n, W, 1, false, css('--hazard'), dpr);
+      const [sx, sy] = toPx(state.scenario.source.x, state.scenario.source.y, W);
+      star(sx, sy, 11 * dpr);
+      ctx.fillStyle = css('--text-primary');
+      ctx.strokeStyle = css('--surface-1');
+      ctx.lineWidth = 2 * dpr;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Best estimate
+    if (res) {
+      const [bx, by] = toPx(res.best.x, res.best.y, W);
+      const r = 7 * dpr;
+      ctx.strokeStyle = css('--surface-1');
+      ctx.lineWidth = 5 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(bx - r, by - r); ctx.lineTo(bx + r, by + r);
+      ctx.moveTo(bx + r, by - r); ctx.lineTo(bx - r, by + r);
+      ctx.stroke();
+      ctx.strokeStyle = css('--text-primary');
+      ctx.lineWidth = 2.5 * dpr;
+      ctx.stroke();
+    }
+
+    // Detectors
+    ctx.font = `600 ${11 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    state.reports.forEach((r, i) => {
+      const [x, y] = toPx(r.x, r.y, W);
+      const hit = r.kind === 'reading' ? r.value >= r.threshold : r.detected;
+      ctx.beginPath();
+      ctx.arc(x, y, 6 * dpr, 0, Math.PI * 2);
+      if (hit) {
+        ctx.fillStyle = css('--critical');
+        ctx.fill();
+        ctx.strokeStyle = css('--surface-1');
+        ctx.lineWidth = 2 * dpr;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = css('--surface-1');
+        ctx.fill();
+        ctx.strokeStyle = css('--neutral-mark');
+        ctx.lineWidth = 2 * dpr;
+        ctx.stroke();
+      }
+      if (r.origin === 'manual') {
+        ctx.beginPath();
+        ctx.arc(x, y, 9.5 * dpr, 0, Math.PI * 2);
+        ctx.strokeStyle = css('--text-secondary');
+        ctx.lineWidth = 1 * dpr;
+        ctx.stroke();
+      }
+      const label = r.kind === 'reading' ? fmtC(r.value) : String(i + 1);
+      const flip = x > W - 60 * dpr;
+      ctx.textAlign = flip ? 'right' : 'left';
+      const lx = flip ? x - 10 * dpr : x + 10 * dpr;
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = css('--surface-1');
+      ctx.strokeText(label, lx, y - 7 * dpr);
+      ctx.fillStyle = css('--text-primary');
+      ctx.fillText(label, lx, y - 7 * dpr);
+    });
+
+    drawWindArrow(W, dpr, m);
+
+    // Scale bar
+    ctx.fillStyle = css('--text-secondary');
+    ctx.strokeStyle = css('--text-secondary');
+    ctx.lineWidth = 2 * dpr;
+    const sb = (2000 / DOMAIN) * W;
+    ctx.beginPath();
+    ctx.moveTo(14 * dpr, W - 16 * dpr);
+    ctx.lineTo(14 * dpr + sb, W - 16 * dpr);
+    ctx.stroke();
+    ctx.font = `${11 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillText('2 km', 14 * dpr, W - 22 * dpr);
+
+    $('legendHazard').hidden = !state.hazard;
+    $('legendTruth').hidden = !state.reveal;
+  }
+
+  // ---- text output ------------------------------------------------------------
+
+  function fmtC(v) {
+    if (v === 0) return '0';
+    if (v < 0.01) return v.toExponential(0);
+    if (v < 1) return v.toFixed(2);
+    if (v < 100) return v.toFixed(1);
+    return Math.round(v).toString();
+  }
+  function fmtQ(q) {
+    return q < 10 ? q.toFixed(1) : Math.round(q).toLocaleString();
+  }
+  const km = (m) => (m / 1000).toFixed(2);
+
+  function renderStats() {
+    const res = state.result;
+    $('truthStat').hidden = !(state.reveal && res);
+    if (!res) {
+      for (const id of ['sBest', 'sArea', 'sQ']) $(id).textContent = '–';
+      for (const id of ['sBestSub', 'sAreaSub', 'sQSub']) $(id).textContent = '';
+      return;
+    }
+    $('sBest').textContent = `${km(res.best.x)} E, ${km(res.best.y)} N`;
+    $('sBestSub').textContent = 'km from the map corner';
+    $('sArea').textContent = res.levels[0.9].areaKm2.toFixed(1) + ' km²';
+    $('sAreaSub').textContent = `50% area ${res.levels[0.5].areaKm2.toFixed(2)} km²`;
+    $('sQ').textContent = fmtQ(res.q.median) + ' g/s';
+    $('sQSub').textContent = `90% range ${fmtQ(res.q.p05)} to ${fmtQ(res.q.p95)}`;
+    if (state.reveal) {
+      const s = state.scenario.source;
+      const err = Math.hypot(res.best.x - s.x, res.best.y - s.y);
+      const n = res.n;
+      const ix = Math.min(n - 1, Math.floor(s.x / res.cell));
+      const iy = Math.min(n - 1, Math.floor(s.y / res.cell));
+      const inside = res.posterior[iy * n + ix] >= res.levels[0.9].threshold;
+      $('sErr').textContent = `${Math.round(err)} m off`;
+      $('sErrSub').textContent = `${inside ? 'Inside' : 'Outside'} the 90% area. True rate ${fmtQ(s.q)} g/s, true wind ${Math.round(((met().windFrom + state.scenario.windOffset) % 360 + 360) % 360)}°.`;
+    }
+  }
+
+  function renderTable() {
+    const tb = $('reportRows');
+    tb.innerHTML = '';
+    if (!state.reports.length) {
+      tb.innerHTML = '<tr><td colspan="6" style="color:var(--text-secondary)">No reports yet.</td></tr>';
+      return;
+    }
+    state.reports.forEach((r, i) => {
+      const tr = document.createElement('tr');
+      const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? 'Detected' : 'Clear';
+      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
+      tb.appendChild(tr);
+    });
+    tb.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.reports.splice(+b.dataset.i, 1);
+        schedule();
+      }),
+    );
+  }
+
+  // ---- map interaction ----------------------------------------------------------
+
+  function eventToWorld(e) {
+    const rect = canvas.getBoundingClientRect();
+    const fx = (e.clientX - rect.left) / rect.width;
+    const fy = (e.clientY - rect.top) / rect.height;
+    return { x: fx * DOMAIN, y: (1 - fy) * DOMAIN, px: e.clientX - rect.left, py: e.clientY - rect.top, scale: rect.width / DOMAIN };
+  }
+
+  function nearestReport(w) {
+    let best = -1;
+    let bestD = Infinity;
+    state.reports.forEach((r, i) => {
+      const d = Math.hypot(r.x - w.x, r.y - w.y) * w.scale;
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return bestD <= 11 ? best : -1;
+  }
+
+  canvas.addEventListener('click', (e) => {
+    const w = eventToWorld(e);
+    const i = nearestReport(w);
+    if (i >= 0) {
+      state.reports.splice(i, 1);
+      schedule();
+    } else {
+      addReport(w.x, w.y);
+    }
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const w = eventToWorld(e);
+    const lines = [`<b>${km(w.x)} E, ${km(w.y)} N</b> km`];
+    const i = nearestReport(w);
+    if (i >= 0) {
+      const r = state.reports[i];
+      lines.push(`Report ${i + 1}: ${r.kind === 'reading' ? fmtC(r.value) + ' mg/m³' : r.detected ? 'detected' : 'clear'} (${r.origin === 'manual' ? 'entered' : 'simulated'})`);
+      lines.push('Click to remove');
+    } else if (state.result) {
+      const res = state.result;
+      const ix = Math.min(res.n - 1, Math.max(0, Math.floor(w.x / res.cell)));
+      const iy = Math.min(res.n - 1, Math.max(0, Math.floor(w.y / res.cell)));
+      const p = res.posterior[iy * res.n + ix];
+      lines.push(`Chance the source is in this ${res.cell} m cell: ${(p * 100).toFixed(p < 0.001 ? 3 : 1)}%`);
+      if (state.hazard) lines.push(`Hazard chance here: ${Math.round(state.hazard[iy * res.n + ix] * 100)}%`);
+      lines.push('Click to add a detector');
+    } else {
+      lines.push('Click to add a detector');
+    }
+    tip.innerHTML = lines.join('<br>');
+    tip.style.display = 'block';
+    const rect = canvas.getBoundingClientRect();
+    const left = w.px + 14 + tip.offsetWidth > rect.width ? w.px - tip.offsetWidth - 12 : w.px + 14;
+    tip.style.left = left + 'px';
+    tip.style.top = Math.max(0, w.py - tip.offsetHeight - 10) + 'px';
+  });
+  canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+
+  // ---- wiring ---------------------------------------------------------------------
+
+  for (const id of ['windFrom', 'windSpeed', 'sky', 'terrain', 'releaseHeight', 'trueQ', 'stability']) {
+    $(id).addEventListener('change', () => { syncStability(); regenerate(); });
+  }
+  $('autoStab').addEventListener('change', () => { syncStability(); regenerate(); });
+  $('windDirSigma').addEventListener('change', () => {
+    // The hidden wind error is drawn from this spread, so a new spread means a new draw.
+    newScenario(state.seed);
+  });
+  $('newScenario').addEventListener('click', () => newScenario(state.seed + 1));
+  $('reveal').addEventListener('click', () => {
+    state.reveal = !state.reveal;
+    $('reveal').textContent = state.reveal ? 'Hide truth' : 'Reveal truth';
+    draw();
+    renderStats();
+  });
+  $('randomDetectors').addEventListener('click', () => {
+    const rng = P.mulberry32((Math.random() * 2 ** 31) | 0);
+    if (radio('source') === 'manual') {
+      document.querySelector('input[name=source][value=sim]').checked = true;
+      updateManualBox();
+    }
+    for (let i = 0; i < 6; i++) {
+      state.reports.push({
+        x: 400 + rng() * (DOMAIN - 800),
+        y: 400 + rng() * (DOMAIN - 800),
+        kind: radio('kind'),
+        origin: 'sim',
+        threshold: Math.max(1e-4, num('threshold', 0.1)),
+        seed: (rng() * 2 ** 31) | 0,
+      });
+    }
+    regenerate();
+  });
+  $('undo').addEventListener('click', () => { state.reports.pop(); schedule(); });
+  $('clear').addEventListener('click', () => { state.reports = []; schedule(); });
+  $('showHazard').addEventListener('change', schedule);
+  $('hazardLevel').addEventListener('change', schedule);
+  $('threshold').addEventListener('change', () => { if (state.reveal) draw(); });
+
+  function updateManualBox() {
+    const manual = radio('source') === 'manual';
+    $('manualBox').hidden = !manual;
+    const reading = radio('kind') === 'reading';
+    $('manualReadingRow').hidden = !reading;
+    $('manualBinaryRow').hidden = reading;
+  }
+  document.querySelectorAll('input[name=source], input[name=kind]').forEach((el) => el.addEventListener('change', updateManualBox));
+
+  window.addEventListener('resize', draw);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+
+  syncStability();
+  updateManualBox();
+  newScenario(1);
+})();
+</script>
+</body>
+</html>
