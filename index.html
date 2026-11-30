@@ -140,7 +140,7 @@
   <h1>Source Tracking Simulator</h1>
   <p>Estimates where a chemical release came from, using detector reports and the weather.</p>
 </header>
-<div class="banner"><b>Prototype, not yet validated.</b> Flat ground, one steady wind, one continuous release. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
+<div class="banner"><b>Prototype, not yet validated.</b> One steady wind, one continuous release, simplified terrain flow. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
 
 <main>
   <div>
@@ -174,7 +174,9 @@
         <input id="demFile" type="file" accept=".tif,.tiff,.asc,.txt"></label>
       <div class="buttons"><button id="clearDem">Remove elevation</button></div>
       <p class="hint" id="demStatus"></p>
-      <p class="hint">Terrain is shown for reference only. The plume model still assumes flat ground until the terrain-following wind is added.</p>
+      <label class="check"><input id="terrainWind" type="checkbox" checked> Let the wind and the plume follow the terrain</label>
+      <label class="check"><input id="showWind" type="checkbox" checked> Show wind arrows</label>
+      <p class="hint" id="terrainNote"></p>
     </section>
 
     <section class="panel" id="incidentPanel">
@@ -257,6 +259,7 @@
         <label class="row"><span>Wind report accuracy <small>typical error, degrees</small></span><input id="windDirSigma" type="number" min="0" max="30" step="1" value="10"></label>
 
         <h3>Release</h3>
+        <label class="row"><span>Mixing depth <small id="depthHint">metres. Leave empty to set it from air stability</small></span><input id="mixDepth" type="number" min="50" max="4000" step="50" placeholder="auto"></label>
         <label class="row"><span>Assumed release height <small>metres above ground</small></span><input id="releaseHeight" type="number" min="0" max="50" step="1" value="0"></label>
 
         <h3>Detectors</h3>
@@ -305,8 +308,9 @@
         <summary>How it works</summary>
         <p>The forward model is a steady Gaussian plume with ground reflection. Plume width and depth follow the Briggs (1973) formulas for open country and urban ground, picked by Pasquill stability class (Hanna, Briggs and Hosker 1982, Tables 4.1 and 4.5).</p>
         <p>The estimate tries every 125 m square as the source, every release rate on a log scale from 0.1 to 10,000 g/s, and several wind directions around the reported one. Each combination is scored by how well its predicted concentrations match the reports. The scores become probabilities, and the shading shows the total for each square.</p>
-        <p>The scoring allows for detector noise and for the plume model itself being off by about a factor of two. In tests on simulated releases the 90% search area held the true source in about 9 of 10 cases. It has not yet been tested against real field trial data.</p>
-        <p>Not modelled yet: real terrain, wind that varies across the map or over time, puff releases, deposition and decay. These are the next steps toward practical use.</p>
+        <p>The scoring allows for detector noise, for the plume model itself being off by about a factor of two, and for detector positions being off by about 100 m. In tests on simulated releases, on flat ground and over synthetic terrain, the 90% search area held the true source in at least 9 of 10 cases. It has not yet been tested against real field trial data.</p>
+        <p>With elevation loaded, the wind is adjusted to the terrain: it is the field closest to the reported wind that conserves mass in a shallow layer of air whose depth is the mixing depth. Shallow layers send air around hills and along valleys, deep ones let it pass over. Each plume then follows the streamline from its source. On flat ground this gives exactly the straight plume.</p>
+        <p>Not modelled yet: wind from several stations, wind that changes over time, slope winds on calm nights, puff releases, deposition and decay. None of it has been tested against field data yet.</p>
       </details>
     </section>
   </div>
@@ -314,6 +318,7 @@
 
 <script src="plume-core.js"></script>
 <script src="terrain.js"></script>
+<script src="wind.js"></script>
 <script>
 (function () {
   'use strict';
@@ -402,7 +407,7 @@
   }
 
   function placeFirstAlarm(r, m) {
-    const p = P.firstAlarm(state.scenario, m, r.threshold, P.mulberry32(r.seed + 1), { domain: DOMAIN });
+    const p = P.firstAlarm(state.scenario, m, r.threshold, P.mulberry32(r.seed + 1), { domain: DOMAIN, transport: currentTransport() });
     // If the plume never reaches the alarm level on the map, fall back to 500 m downwind.
     const v = P.windUnitVectors(P.trueMet(state.scenario, m).windFrom);
     const fb = { x: state.scenario.source.x + 500 * v.dx, y: state.scenario.source.y + 500 * v.dy };
@@ -420,7 +425,7 @@
       if (r.origin !== 'sim') continue;
       if (r.first) placeFirstAlarm(r, m);
       const rng = P.mulberry32(r.seed);
-      const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold, confirmed: r.first && r.kind === 'binary' }, rng);
+      const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold, confirmed: r.first && r.kind === 'binary', transport: currentTransport() }, rng);
       r.value = rep.value;
       r.detected = rep.detected;
       r.confirmed = !!rep.confirmed;
@@ -573,7 +578,8 @@
         refreshRelief();
         updateDemStatus();
       }
-      draw();
+      if (testing()) regenerate();
+      else schedule();
     } catch (err) {
       // Keep whatever was loaded before.
       const kept = state.dem ? ` Still using ${state.dem.name}.` : '';
@@ -614,6 +620,44 @@
     timer = setTimeout(run, 30);
   }
 
+  // The transport the model uses: straight plumes on flat ground, or plumes
+  // that follow a terrain wind when elevation is loaded and the box is ticked.
+  const WIND_N = 64;
+  let transportCache = { key: '', transport: null };
+  function mixDepth(m) {
+    const d = num('mixDepth', NaN);
+    return Number.isFinite(d) && d >= 50 ? d : Wind.defaultDepth(m.stability);
+  }
+  function terrainActive() {
+    return !!(state.dem && state.frame && $('terrainWind').checked);
+  }
+  function currentTransport() {
+    const m = met();
+    if (!terrainActive()) return P.flatTransport(m);
+    const f = state.frame;
+    const depth = mixDepth(m);
+    const key = [state.dem.name, f.centerLat, f.centerLon, DOMAIN, m.windFrom, m.windSpeed, m.stability, m.terrain, m.releaseHeight, depth].join('|');
+    if (transportCache.key !== key) {
+      const g = T.gridElevation(state.dem, f, WIND_N);
+      transportCache = { key, transport: Wind.terrainTransport(m, g, { depth }) };
+    }
+    return transportCache.transport;
+  }
+  function updateTerrainNote() {
+    const m = met();
+    const auto = !Number.isFinite(num('mixDepth', NaN));
+    $('depthHint').textContent = auto
+      ? `metres. Now automatic: ${Wind.defaultDepth(m.stability)} m for stability ${m.stability}`
+      : 'metres. Clear the box to set it from air stability';
+    $('terrainWind').disabled = !state.relief;
+    $('showWind').disabled = !terrainActive();
+    $('terrainNote').textContent = terrainActive()
+      ? `The wind bends around the terrain in a layer ${mixDepth(m)} m deep above the lowest ground, and plumes follow it. Shallow layers (clear nights) send air around hills and along valleys, deep ones (sunny days) over them. Simplified and not yet validated against measured wind.`
+      : state.relief
+        ? 'Terrain is drawn but not used. The plume model assumes flat ground.'
+        : 'Load an elevation file to let the wind follow the terrain.';
+  }
+
   function run() {
     const t0 = performance.now();
     const m = met();
@@ -622,7 +666,7 @@
       state.hazard = null;
       state.hint = null;
     } else {
-      state.result = P.infer(state.reports, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7 });
+      state.result = P.infer(state.reports, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7, transport: currentTransport() });
       state.hazard = $('showHazard').checked
         ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))
         : null;
@@ -637,7 +681,8 @@
     const ms = performance.now() - t0;
     $('status').textContent = state.reports.length
       ? `${state.reports.length} report${state.reports.length > 1 ? 's' : ''}, updated in ${ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'}.`
-      : 'No reports yet. Click the map or drop random detectors to start.';
+      : 'No reports yet.';
+    updateTerrainNote();
     draw();
     renderStats();
     updateGuide();
@@ -763,6 +808,48 @@
     ctx.closePath();
   }
 
+  // Small arrows showing the terrain wind, scaled by speed relative to the report.
+  function drawWindField(W, dpr) {
+    const f = currentTransport().field(0);
+    const m = met();
+    const k = 16;
+    const step = DOMAIN / k;
+    ctx.save();
+    ctx.strokeStyle = css('--text-secondary');
+    ctx.fillStyle = css('--text-secondary');
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.2 * dpr;
+    for (let j = 0; j < k; j++) {
+      for (let i = 0; i < k; i++) {
+        const x = (i + 0.5) * step;
+        const y = (j + 0.5) * step;
+        const w = Wind.windAt(f, x, y);
+        const sp = Math.hypot(w.u, w.v);
+        if (sp < 1e-6) continue;
+        const len = Math.min(1.6, sp / Math.max(m.windSpeed, 0.1)) * 0.38 * (W / k);
+        const [px, py] = toPx(x, y, W);
+        const ux = w.u / sp;
+        const uy = -w.v / sp; // canvas y points down
+        const x1 = px - (ux * len) / 2;
+        const y1 = py - (uy * len) / 2;
+        const x2 = px + (ux * len) / 2;
+        const y2 = py + (uy * len) / 2;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        const a = Math.atan2(y2 - y1, x2 - x1);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - 5 * dpr * Math.cos(a - 0.5), y2 - 5 * dpr * Math.sin(a - 0.5));
+        ctx.lineTo(x2 - 5 * dpr * Math.cos(a + 0.5), y2 - 5 * dpr * Math.sin(a + 0.5));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   function gridStep() {
     return DOMAIN <= 4000 ? 500 : DOMAIN <= 8000 ? 1000 : 2000;
   }
@@ -827,14 +914,14 @@
 
     // Truth: plume outline at the alarm level, and the source.
     if (showTruth() && state.scenario) {
-      const tm = P.trueMet(state.scenario, m);
+      const truth = currentTransport().source(state.scenario.source, state.scenario.windOffset);
       const n = 128;
       const thr = Math.max(1e-4, num('threshold', 0.1));
       const inside = new Float64Array(n * n);
       const cell = DOMAIN / n;
       for (let iy = 0; iy < n; iy++)
         for (let ix = 0; ix < n; ix++)
-          inside[iy * n + ix] = P.concentrationAt(state.scenario.source, { x: (ix + 0.5) * cell, y: (iy + 0.5) * cell }, tm) >= thr ? 1 : 0;
+          inside[iy * n + ix] = truth.at({ x: (ix + 0.5) * cell, y: (iy + 0.5) * cell }) >= thr ? 1 : 0;
       drawRegion(inside, n, W, 1, false, css('--hazard'), dpr);
       const [sx, sy] = toPx(state.scenario.source.x, state.scenario.source.y, W);
       star(sx, sy, 11 * dpr);
@@ -927,6 +1014,7 @@
       });
     }
 
+    if (terrainActive() && $('showWind').checked) drawWindField(W, dpr);
     drawWindArrow(W, dpr, m);
 
 
@@ -1177,12 +1265,16 @@
     const f = $('demFile').files[0];
     if (f) loadDem(f);
   });
+  $('terrainWind').addEventListener('change', () => { if (testing()) regenerate(); else schedule(); });
+  $('showWind').addEventListener('change', draw);
+  $('mixDepth').addEventListener('change', () => { if (testing()) regenerate(); else schedule(); });
   $('clearDem').addEventListener('click', () => {
     state.dem = null;
     state.relief = null;
     $('demFile').value = '';
     updateDemStatus();
-    draw();
+    if (testing()) regenerate();
+    else schedule();
   });
   for (const id of ['addEast', 'addNorth']) {
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') addAtCoords(); });

@@ -8,7 +8,8 @@ below ends with a check. Nothing is called practical until it passes step 5.
 
 * Steady Gaussian plume on flat ground, one wind for the whole map.
 * Real map location, latitude and longitude entry, and elevation loading with
-  shaded relief (step 1). The model does not use the elevation yet.
+  shaded relief (step 1).
+* A terrain-following wind and plumes that follow it (step 2, simplified).
 * Grid Bayesian estimate of source position, release rate and wind error.
 * Incident mode for entering reports, test mode for checking against a hidden
   release, a next detector suggestion and a downwind hazard area.
@@ -30,7 +31,7 @@ Korea. It is a surface model, so it includes buildings and trees.
 Optimized GeoTIFF built like the Copernicus tiles. Still to do: spot check a few
 points of a real Copernicus tile against another viewer.
 
-## 2. Wind that follows the terrain
+## 2. Wind that follows the terrain (done, simplified)
 
 A single straight wind cannot describe valleys and ridges. Build a wind field
 that bends around terrain while conserving mass, the approach used by the US
@@ -38,8 +39,15 @@ Forest Service model WindNinja. Then carry the release along that field instead
 of in a straight line, and work backwards from each detector through the same
 field so the estimate stays fast on real maps.
 
-**Check.** On flat ground the new model reproduces today's results. Over simple
-test hills it steers flow the way published examples do.
+Done as a single mass-consistent layer with a flat top at the lowest ground plus a
+mixing depth, solved by conjugate gradients. Plumes follow streamlines.
+
+**Check.** Passed: on flat ground the wind and the plumes are unchanged to machine
+precision, mass is conserved to 10⁻⁵, a shallow layer goes round a hill and turns
+along a valley while a deep one goes over, and the 90% area kept its calibration
+over two synthetic terrains (93 of 96 runs). Still to do: compare the wind with
+measured wind over real terrain, which needs field data, and consider a second
+layer or slope winds for calm nights.
 
 ## 3. Real weather
 
@@ -87,5 +95,6 @@ area held the true source.
 
 * Confirm the Briggs urban σz coefficient for E‑F against the printed page of the
   1982 handbook (Table 4.5, page 30).
-* Move heavy computation into a Web Worker so the page stays responsive on large
-  maps.
+* Move heavy computation into a Web Worker so the page stays responsive. With
+  terrain on, an update takes about a second.
+* A measured or forecast mixing depth instead of the stability default.

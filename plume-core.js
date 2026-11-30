@@ -145,17 +145,57 @@
     const rx = p.x - src.x;
     const ry = p.y - src.y;
     const down = rx * vec.dx + ry * vec.dy;
-    if (down <= MIN_X) return 0;
     const cross = rx * vec.cx + ry * vec.cy;
-    const u = Math.max(met.windSpeed, MIN_WIND);
+    return plumeValue(src.q, down, cross, met.windSpeed, sig, met.releaseHeight || 0);
+  }
+
+  // The plume formula in its own coordinates: distance along the plume's
+  // centre line, distance across it, and the mean wind speed along the way.
+  // Shared by the straight plume here and the curved one in wind.js.
+  function plumeValue(q, down, cross, u, sig, H) {
+    if (!(down > MIN_X)) return 0;
     const sy = sig.y(down);
     const sz = sig.z(down);
-    const H = met.releaseHeight || 0;
     const c =
-      (src.q / (Math.PI * u * sy * sz)) *
+      (q / (Math.PI * Math.max(u, MIN_WIND) * sy * sz)) *
       Math.exp(-(cross * cross) / (2 * sy * sy)) *
       Math.exp(-(H * H) / (2 * sz * sz));
     return c * 1000; // g/m^3 -> mg/m^3
+  }
+
+  // A transport turns a source into concentrations. This one is the straight
+  // plume on flat ground. wind.js provides one that follows terrain. Both offer
+  //   source(src, offsetDeg) -> { at(p), centerline(down) }
+  // where offsetDeg turns the reported wind.
+  function flatTransport(met) {
+    const sig = sigmaFunctions(met.stability, met.terrain);
+    const H = met.releaseHeight || 0;
+    const vecs = new Map();
+    const vecFor = (off) => {
+      let v = vecs.get(off);
+      if (!v) {
+        v = windUnitVectors(met.windFrom + off);
+        vecs.set(off, v);
+      }
+      return v;
+    };
+    return {
+      kind: 'flat',
+      met,
+      source(src, off = 0) {
+        const v = vecFor(off);
+        return {
+          at(p) {
+            const rx = p.x - src.x;
+            const ry = p.y - src.y;
+            return plumeValue(src.q, rx * v.dx + ry * v.dy, rx * v.cx + ry * v.cy, met.windSpeed, sig, H);
+          },
+          centerline(down) {
+            return { x: src.x + down * v.dx, y: src.y + down * v.dy, nx: v.cx, ny: v.cy };
+          },
+        };
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -181,6 +221,7 @@
   };
 
   const MODEL_ERROR_LN = 0.7; // about a factor of two
+  const POSITION_SIGMA = 100; // metres, uncertainty in where a detector really is
 
   // Probability a binary detector alarms given true concentration c.
   // A confirmed report (the first alarm of an incident, checked before anyone
@@ -240,19 +281,18 @@
   // The report that starts an incident: a detector somewhere inside the real
   // plume reads at least `factor` times the alarm level. Returns a point, or
   // null if the plume never reaches that level on the map.
-  function firstAlarm(scenario, met, threshold, rng, { domain = 8000, factor = 3, tries = 400 } = {}) {
-    const tm = trueMet(scenario, met);
-    const v = windUnitVectors(tm.windFrom);
-    const sig = sigmaFunctions(tm.stability, tm.terrain);
+  function firstAlarm(scenario, met, threshold, rng, { domain = 8000, factor = 3, tries = 400, transport } = {}) {
+    const tr = transport || flatTransport(met);
+    const ev = tr.source(scenario.source, scenario.windOffset);
+    const sig = sigmaFunctions(met.stability, met.terrain);
     for (let t = 0; t < tries; t++) {
       const down = 300 + rng() * 3700;
+      const cl = ev.centerline(down);
+      if (!cl) continue;
       const cross = gaussian(rng) * sig.y(down);
-      const p = {
-        x: scenario.source.x + down * v.dx + cross * v.cx,
-        y: scenario.source.y + down * v.dy + cross * v.cy,
-      };
+      const p = { x: cl.x + cross * cl.nx, y: cl.y + cross * cl.ny };
       if (p.x < 0 || p.y < 0 || p.x > domain || p.y > domain) continue;
-      if (concentrationAt(scenario.source, p, tm, sig, v) >= factor * threshold) return p;
+      if (ev.at(p) >= factor * threshold) return p;
     }
     return null;
   }
@@ -264,7 +304,8 @@
   // Generate the report a detector at p would send, given the hidden truth.
   function simulateReport(scenario, met, p, kind, opts, rng) {
     const sensor = { ...DEFAULT_SENSOR, ...(opts.sensor || {}) };
-    const c = concentrationAt(scenario.source, p, trueMet(scenario, met));
+    const tr = opts.transport || flatTransport(met);
+    const c = tr.source(scenario.source, scenario.windOffset).at(p);
     if (kind === 'reading') {
       const noisy = (c + sensor.floor) * Math.exp(sensor.sigmaLn * gaussian(rng)) - sensor.floor;
       return { x: p.x, y: p.y, kind, value: Math.max(0, noisy) };
@@ -311,8 +352,7 @@
       dirLogPrior.push(nDir === 1 ? 0 : -0.5 * (off / dirSigma) ** 2);
     }
 
-    const sig = sigmaFunctions(met.stability, met.terrain);
-    const vecs = dirs.map((off) => windUnitVectors(met.windFrom + off));
+    const transport = opts.transport || flatTransport(met);
     const R = reports.length;
     const k = new Float64Array(R);
     const N = n * n;
@@ -324,10 +364,8 @@
         const src = { x: (ix + 0.5) * cell, y: (iy + 0.5) * cell, q: 1 };
         const i = iy * n + ix;
         for (let j = 0; j < nDir; j++) {
-          const m2 = { ...met, windFrom: met.windFrom + dirs[j] };
-          for (let r = 0; r < R; r++) {
-            k[r] = concentrationAt(src, reports[r], m2, sig, vecs[j]);
-          }
+          const ev = transport.source(src, dirs[j]);
+          for (let r = 0; r < R; r++) k[r] = ev.at(reports[r]);
           const base = (i * nDir + j) * nQ;
           for (let m = 0; m < nQ; m++) {
             let ll = dirLogPrior[j];
@@ -361,6 +399,12 @@
       }
       pos[i] = s;
     }
+
+    // The true source can sit anywhere inside its cell, and detector positions
+    // are never exact. Spread the location answer by that much so a very tight
+    // estimate does not become overconfident. Sigma is in metres.
+    const blur = opts.positionSigma === undefined ? Math.max(cell, POSITION_SIGMA) : opts.positionSigma;
+    if (blur > 0) gaussianBlur(pos, n, blur / cell);
 
     // Most probable cell and credible regions.
     let best = 0;
@@ -403,7 +447,44 @@
       mean: { x: mx, y: my },
       levels,
       met,
+      transport,
     };
+  }
+
+  // Separable Gaussian blur of an n × n grid in place, keeping its total.
+  function gaussianBlur(a, n, sigmaCells) {
+    const r = Math.ceil(3 * sigmaCells);
+    const w = [];
+    let sw = 0;
+    for (let k = -r; k <= r; k++) {
+      const v = Math.exp(-(k * k) / (2 * sigmaCells * sigmaCells));
+      w.push(v);
+      sw += v;
+    }
+    for (let k = 0; k < w.length; k++) w[k] /= sw;
+    const tmp = new Float64Array(n * n);
+    const pass = (src, dst, horizontal) => {
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          let acc = 0;
+          let wsum = 0;
+          for (let k = -r; k <= r; k++) {
+            const ii = horizontal ? i + k : i;
+            const jj = horizontal ? j : j + k;
+            if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+            const wk = w[k + r];
+            acc += wk * src[jj * n + ii];
+            wsum += wk;
+          }
+          dst[j * n + i] = acc / wsum;
+        }
+      }
+    };
+    pass(a, tmp, true);
+    pass(tmp, a, false);
+    let total = 0;
+    for (const v of a) total += v;
+    if (total > 0) for (let k = 0; k < a.length; k++) a[k] /= total;
   }
 
   // Quantiles of q on the log grid, interpolated.
@@ -431,7 +512,7 @@
   // drawing sources from the posterior. This is the downwind warning area that
   // follows from the source estimate.
   function hazardProbability(result, threshold, samples, rng) {
-    const { n, cell, joint, qs, dirs, met } = result;
+    const { n, cell, joint, qs, dirs, transport } = result;
     const nDir = dirs.length;
     const nQ = qs.length;
     const cdf = new Float64Array(joint.length);
@@ -440,7 +521,6 @@
       acc += joint[t];
       cdf[t] = acc;
     }
-    const sig = sigmaFunctions(met.stability, met.terrain);
     const hits = new Float64Array(n * n);
     for (let s = 0; s < samples; s++) {
       const u = rng() * acc;
@@ -455,11 +535,10 @@
       const j = Math.floor(lo / nQ) % nDir;
       const i = Math.floor(lo / (nQ * nDir));
       const src = { x: ((i % n) + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell, q: qs[m] };
-      const m2 = { ...met, windFrom: met.windFrom + dirs[j] };
-      const vec = windUnitVectors(m2.windFrom);
+      const ev = transport.source(src, dirs[j]);
       for (let c = 0; c < n * n; c++) {
         const p = { x: ((c % n) + 0.5) * cell, y: (Math.floor(c / n) + 0.5) * cell };
-        if (concentrationAt(src, p, m2, sig, vec) > threshold) hits[c] += 1;
+        if (ev.at(p) > threshold) hits[c] += 1;
       }
     }
     for (let c = 0; c < hits.length; c++) hits[c] /= samples;
@@ -518,7 +597,7 @@
   //
   // Returns candidates on a coarse grid and the top picks, spread apart.
   function suggestNext(result, opts, rng) {
-    const { n, cell, domain, joint, qs, dirs, met, posterior, sensor } = result;
+    const { n, cell, domain, joint, qs, dirs, posterior, sensor, transport } = result;
     const kind = opts.kind || 'binary';
     const threshold = opts.threshold || 0.1;
     const nLoc = opts.locations || 150;
@@ -544,8 +623,6 @@
       acc += joint[t];
       jointCdf[t] = acc;
     }
-    const sig = sigmaFunctions(met.stability, met.terrain);
-    const vecs = dirs.map((off) => windUnitVectors(met.windFrom + off));
     const samples = []; // [ [ {src, j}, ... perLoc ], ... nLoc ]
     for (let s = 0; s < nLoc; s++) {
       const i = sampleIndex(posCdf, 0, posCdf.length, rng() * posCdf[posCdf.length - 1]);
@@ -558,7 +635,7 @@
       for (let k = 0; k < perLoc; k++) {
         const t = sampleIndex(jointCdf, lo, lo + block, base + rng() * span);
         const off = t - lo;
-        inner.push({ src: { x, y, q: qs[off % nQ] }, j: Math.floor(off / nQ) });
+        inner.push(transport.source({ x, y, q: qs[off % nQ] }, dirs[Math.floor(off / nQ)]));
       }
       samples.push(inner);
     }
@@ -576,9 +653,8 @@
         let hCond = 0;
         for (const inner of samples) {
           pLoc.fill(0);
-          for (const { src, j } of inner) {
-            const m2 = { ...met, windFrom: met.windFrom + dirs[j] };
-            const c = concentrationAt(src, p, m2, sig, vecs[j]);
+          for (const ev of inner) {
+            const c = ev.at(p);
             outcomeProbs(c, kind, threshold, sensor, pOne);
             for (let b = 0; b < K; b++) pLoc[b] += pOne[b] / inner.length;
           }
@@ -618,6 +694,10 @@
     sigmaFunctions,
     windUnitVectors,
     concentrationAt,
+    plumeValue,
+    flatTransport,
+    MIN_X,
+    MIN_WIND,
     detectProbability,
     logLikelihood,
     normCdf,
