@@ -183,10 +183,13 @@
   const MODEL_ERROR_LN = 0.7; // about a factor of two
 
   // Probability a binary detector alarms given true concentration c.
-  function detectProbability(c, threshold, sensor) {
+  // A confirmed report (the first alarm of an incident, checked before anyone
+  // starts tracking) cannot be a false alarm.
+  function detectProbability(c, threshold, sensor, confirmed) {
     const s = sensor.sigmaLn;
     const z = (Math.log(c + 1e-12) - Math.log(threshold)) / s;
-    return sensor.pFalseAlarm + (1 - sensor.pFalseAlarm - sensor.pMiss) * normCdf(z);
+    const pfa = confirmed ? 0 : sensor.pFalseAlarm;
+    return pfa + (1 - pfa - sensor.pMiss) * normCdf(z);
   }
 
   function logLikelihood(report, c, sensor) {
@@ -194,7 +197,7 @@
       const d = (Math.log(c + sensor.floor) - Math.log(report.value + sensor.floor)) / sensor.sigmaLn;
       return -0.5 * d * d;
     }
-    const p = detectProbability(c, report.threshold, sensor);
+    const p = detectProbability(c, report.threshold, sensor, report.confirmed);
     return Math.log(report.detected ? p : 1 - p);
   }
 
@@ -234,6 +237,26 @@
     };
   }
 
+  // The report that starts an incident: a detector somewhere inside the real
+  // plume reads at least `factor` times the alarm level. Returns a point, or
+  // null if the plume never reaches that level on the map.
+  function firstAlarm(scenario, met, threshold, rng, { domain = 8000, factor = 3, tries = 400 } = {}) {
+    const tm = trueMet(scenario, met);
+    const v = windUnitVectors(tm.windFrom);
+    const sig = sigmaFunctions(tm.stability, tm.terrain);
+    for (let t = 0; t < tries; t++) {
+      const down = 300 + rng() * 3700;
+      const cross = gaussian(rng) * sig.y(down);
+      const p = {
+        x: scenario.source.x + down * v.dx + cross * v.cx,
+        y: scenario.source.y + down * v.dy + cross * v.cy,
+      };
+      if (p.x < 0 || p.y < 0 || p.x > domain || p.y > domain) continue;
+      if (concentrationAt(scenario.source, p, tm, sig, v) >= factor * threshold) return p;
+    }
+    return null;
+  }
+
   function trueMet(scenario, met) {
     return { ...met, windFrom: met.windFrom + scenario.windOffset };
   }
@@ -246,6 +269,7 @@
       const noisy = (c + sensor.floor) * Math.exp(sensor.sigmaLn * gaussian(rng)) - sensor.floor;
       return { x: p.x, y: p.y, kind, value: Math.max(0, noisy) };
     }
+    if (opts.confirmed) return { x: p.x, y: p.y, kind, detected: true, threshold: opts.threshold, confirmed: true };
     const pd = detectProbability(c, opts.threshold, sensor);
     return { x: p.x, y: p.y, kind, detected: rng() < pd, threshold: opts.threshold };
   }
@@ -368,6 +392,7 @@
       n,
       cell,
       domain,
+      sensor,
       posterior: pos,
       joint: w,
       qs,
@@ -441,8 +466,148 @@
     return hits;
   }
 
+  // ---------------------------------------------------------------------------
+  // Where to put the next detector
+  // ---------------------------------------------------------------------------
+
+  // Reading outcomes are grouped into these bins (mg/m^3) for scoring.
+  const READING_BINS = [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30];
+
+  // Probability of each possible report outcome given true concentration c.
+  function outcomeProbs(c, kind, threshold, sensor, out) {
+    if (kind === 'binary') {
+      const p = detectProbability(c, threshold, sensor);
+      out[0] = p;
+      out[1] = 1 - p;
+      return 2;
+    }
+    const mu = Math.log(c + sensor.floor);
+    let prev = 0;
+    for (let b = 0; b < READING_BINS.length; b++) {
+      const cdf = normCdf((Math.log(READING_BINS[b] + sensor.floor) - mu) / sensor.sigmaLn);
+      out[b] = cdf - prev;
+      prev = cdf;
+    }
+    out[READING_BINS.length] = 1 - prev;
+    return READING_BINS.length + 1;
+  }
+
+  function entropy(p, k) {
+    let h = 0;
+    for (let i = 0; i < k; i++) if (p[i] > 1e-12) h -= p[i] * Math.log2(p[i]);
+    return h;
+  }
+
+  function sampleIndex(cdf, start, end, u) {
+    let lo = start;
+    let hi = end - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < u) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  // Score candidate spots by the expected information (bits) a report from
+  // there would give about the source LOCATION. Release rate and wind error
+  // are averaged out within each sampled location, so a spot that only pins
+  // down the rate scores low.
+  //
+  //   info = H( average outcome ) - average over locations of H( outcome | location )
+  //
+  // Returns candidates on a coarse grid and the top picks, spread apart.
+  function suggestNext(result, opts, rng) {
+    const { n, cell, domain, joint, qs, dirs, met, posterior, sensor } = result;
+    const kind = opts.kind || 'binary';
+    const threshold = opts.threshold || 0.1;
+    const nLoc = opts.locations || 150;
+    const perLoc = opts.perLocation || 8;
+    const g = opts.grid || 24;
+    const top = opts.top || 3;
+    const minGap = opts.minGap || domain / 8;
+    const exclude = opts.exclude || [];
+    const nDir = dirs.length;
+    const nQ = qs.length;
+    const block = nDir * nQ;
+
+    // Sample locations, then rate and wind within each location.
+    const posCdf = new Float64Array(posterior.length);
+    let acc = 0;
+    for (let i = 0; i < posterior.length; i++) {
+      acc += posterior[i];
+      posCdf[i] = acc;
+    }
+    const jointCdf = new Float64Array(joint.length);
+    acc = 0;
+    for (let t = 0; t < joint.length; t++) {
+      acc += joint[t];
+      jointCdf[t] = acc;
+    }
+    const sig = sigmaFunctions(met.stability, met.terrain);
+    const vecs = dirs.map((off) => windUnitVectors(met.windFrom + off));
+    const samples = []; // [ [ {src, j}, ... perLoc ], ... nLoc ]
+    for (let s = 0; s < nLoc; s++) {
+      const i = sampleIndex(posCdf, 0, posCdf.length, rng() * posCdf[posCdf.length - 1]);
+      const lo = i * block;
+      const base = lo > 0 ? jointCdf[lo - 1] : 0;
+      const span = jointCdf[lo + block - 1] - base;
+      const x = ((i % n) + 0.5) * cell;
+      const y = (Math.floor(i / n) + 0.5) * cell;
+      const inner = [];
+      for (let k = 0; k < perLoc; k++) {
+        const t = sampleIndex(jointCdf, lo, lo + block, base + rng() * span);
+        const off = t - lo;
+        inner.push({ src: { x, y, q: qs[off % nQ] }, j: Math.floor(off / nQ) });
+      }
+      samples.push(inner);
+    }
+
+    const K = kind === 'binary' ? 2 : READING_BINS.length + 1;
+    const pOne = new Float64Array(K);
+    const pLoc = new Float64Array(K);
+    const pAll = new Float64Array(K);
+    const step = domain / g;
+    const info = new Float64Array(g * g);
+    for (let cy = 0; cy < g; cy++) {
+      for (let cx = 0; cx < g; cx++) {
+        const p = { x: (cx + 0.5) * step, y: (cy + 0.5) * step };
+        pAll.fill(0);
+        let hCond = 0;
+        for (const inner of samples) {
+          pLoc.fill(0);
+          for (const { src, j } of inner) {
+            const m2 = { ...met, windFrom: met.windFrom + dirs[j] };
+            const c = concentrationAt(src, p, m2, sig, vecs[j]);
+            outcomeProbs(c, kind, threshold, sensor, pOne);
+            for (let b = 0; b < K; b++) pLoc[b] += pOne[b] / inner.length;
+          }
+          hCond += entropy(pLoc, K) / samples.length;
+          for (let b = 0; b < K; b++) pAll[b] += pLoc[b] / samples.length;
+        }
+        info[cy * g + cx] = Math.max(0, entropy(pAll, K) - hCond);
+      }
+    }
+
+    // Top picks, at least minGap apart and away from existing detectors.
+    const order = Array.from(info.keys()).sort((a, b) => info[b] - info[a]);
+    const picks = [];
+    for (const idx of order) {
+      if (picks.length >= top) break;
+      const x = ((idx % g) + 0.5) * step;
+      const y = (Math.floor(idx / g) + 0.5) * step;
+      const far = (q) => Math.hypot(q.x - x, q.y - y) >= minGap;
+      const nearDetector = exclude.some((q) => Math.hypot(q.x - x, q.y - y) < step);
+      if (!nearDetector && picks.every(far)) picks.push({ x, y, info: info[idx] });
+    }
+    return { grid: g, step, info, picks };
+  }
+
   return {
     BRIGGS,
+    READING_BINS,
+    outcomeProbs,
+    suggestNext,
     VALID_X,
     PASQUILL_TABLE,
     STABILITY_CLASSES,
@@ -459,6 +624,7 @@
     mulberry32,
     gaussian,
     makeScenario,
+    firstAlarm,
     trueMet,
     simulateReport,
     infer,

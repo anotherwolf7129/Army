@@ -119,7 +119,7 @@
 <body>
 <header>
   <h1>Source Tracking Simulator</h1>
-  <p>A hidden chemical release sits somewhere on an 8 × 8 km map. Click the map to place detectors. Each one sends back a report, and the map updates with where the release most likely came from.</p>
+  <p>A hidden chemical release sits somewhere on an 8 × 8 km map, and one detector has just alarmed. Click the map to place more detectors. Each one sends back a report, and the map updates with where the release most likely came from.</p>
 </header>
 <div class="banner">Training toy with synthetic data. Flat ground, steady wind, one continuous ground level release. Never use it for a real incident or with real unit locations.</div>
 
@@ -181,6 +181,13 @@
     </section>
 
     <section class="panel">
+      <h2>Next detector</h2>
+      <label class="check"><input id="showHint" type="checkbox" checked> Suggest where to look next</label>
+      <div class="buttons"><button id="placeBest">Place at best spot</button></div>
+      <p class="hint">Rings mark the three spots where one more report would narrow down the source the most. Try to get the 90% area under 1 km² with as few detectors as you can, then compare with the hint.</p>
+    </section>
+
+    <section class="panel">
       <h2>Display</h2>
       <label class="check"><input id="showHazard" type="checkbox"> Downwind hazard area</label>
       <label class="row"><span>Hazard level <small>mg/m³</small></span><input id="hazardLevel" type="number" min="0.001" step="0.05" value="0.5"></label>
@@ -200,6 +207,7 @@
       <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="var(--critical)" stroke="var(--surface-1)" stroke-width="2"/></svg>Detected</span>
       <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--neutral-mark)" stroke-width="2"/></svg>Clear</span>
       <span><svg width="14" height="14"><path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" stroke-width="2"/></svg>Best estimate</span>
+      <span id="legendHint"><svg width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>Suggested next spot</span>
       <span id="legendHazard" hidden><span class="sw" style="background:var(--hazard);opacity:.55"></span>Hazard area</span>
       <span id="legendTruth" hidden><svg width="14" height="14"><path d="M7 1 L8.8 5.2 L13.3 5.5 L9.8 8.4 L10.9 12.8 L7 10.4 L3.1 12.8 L4.2 8.4 L0.7 5.5 L5.2 5.2 Z" fill="currentColor"/></svg>True source and plume</span>
     </div>
@@ -301,8 +309,20 @@
     const rng = P.mulberry32(seed);
     state.scenario = P.makeScenario({ domain: DOMAIN, met: met(), q: num('trueQ', 200), rng });
     state.reveal = false;
+    $('reveal').textContent = 'Reveal truth';
     $('seedHint').textContent = 'Scenario #' + seed + '. Same number, same hidden release.';
+    // Every incident starts with one alarm somewhere inside the real plume.
+    state.reports = [{ first: true, kind: radio('kind'), origin: 'sim', threshold: Math.max(1e-4, num('threshold', 0.1)), seed: seed * 7919 + 3 }];
     regenerate();
+  }
+
+  function placeFirstAlarm(r, m) {
+    const p = P.firstAlarm(state.scenario, m, r.threshold, P.mulberry32(r.seed + 1), { domain: DOMAIN });
+    // If the plume never reaches the alarm level on the map, fall back to 500 m downwind.
+    const v = P.windUnitVectors(P.trueMet(state.scenario, m).windFrom);
+    const fb = { x: state.scenario.source.x + 500 * v.dx, y: state.scenario.source.y + 500 * v.dy };
+    r.x = (p || fb).x;
+    r.y = (p || fb).y;
   }
 
   // Simulated reports are recomputed from the truth whenever the weather or
@@ -313,10 +333,12 @@
     state.scenario.source.q = num('trueQ', 200);
     for (const r of state.reports) {
       if (r.origin !== 'sim') continue;
+      if (r.first) placeFirstAlarm(r, m);
       const rng = P.mulberry32(r.seed);
-      const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold }, rng);
+      const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold, confirmed: r.first && r.kind === 'binary' }, rng);
       r.value = rep.value;
       r.detected = rep.detected;
+      r.confirmed = !!rep.confirmed;
     }
     schedule();
   }
@@ -353,10 +375,18 @@
     if (state.reports.length === 0) {
       state.result = null;
       state.hazard = null;
+      state.hint = null;
     } else {
       state.result = P.infer(state.reports, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7 });
       state.hazard = $('showHazard').checked
         ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))
+        : null;
+      state.hint = $('showHint').checked
+        ? P.suggestNext(
+            state.result,
+            { kind: radio('kind'), threshold: Math.max(1e-4, num('threshold', 0.1)), exclude: state.reports, top: 3, locations: 120 },
+            P.mulberry32(state.seed * 31 + state.reports.length),
+          )
         : null;
     }
     const ms = performance.now() - t0;
@@ -598,7 +628,7 @@
         ctx.lineWidth = 1 * dpr;
         ctx.stroke();
       }
-      const label = r.kind === 'reading' ? fmtC(r.value) : String(i + 1);
+      const label = r.first ? 'First alarm' + (r.kind === 'reading' ? ' ' + fmtC(r.value) : '') : r.kind === 'reading' ? fmtC(r.value) : String(i + 1);
       const flip = x > W - 60 * dpr;
       ctx.textAlign = flip ? 'right' : 'left';
       const lx = flip ? x - 10 * dpr : x + 10 * dpr;
@@ -608,6 +638,34 @@
       ctx.fillStyle = css('--text-primary');
       ctx.fillText(label, lx, y - 7 * dpr);
     });
+
+    if (state.hint) {
+      state.hint.picks.forEach((p, k) => {
+        const [x, y] = toPx(p.x, p.y, W);
+        const r = (k === 0 ? 13 : 10) * dpr;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = css('--surface-1');
+        ctx.lineWidth = 4 * dpr;
+        ctx.stroke();
+        ctx.strokeStyle = css('--text-primary');
+        ctx.lineWidth = (k === 0 ? 2 : 1.5) * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = css('--text-primary');
+        ctx.fill();
+        ctx.font = `600 ${11 * dpr}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3 * dpr;
+        ctx.strokeStyle = css('--surface-1');
+        const label = k === 0 ? 'Try 1' : 'Try ' + (k + 1);
+        ctx.strokeText(label, x, y - r - 5 * dpr);
+        ctx.fillText(label, x, y - r - 5 * dpr);
+      });
+    }
 
     drawWindArrow(W, dpr, m);
 
@@ -626,6 +684,7 @@
 
     $('legendHazard').hidden = !state.hazard;
     $('legendTruth').hidden = !state.reveal;
+    $('legendHint').hidden = !state.hint;
   }
 
   // ---- text output ------------------------------------------------------------
@@ -653,7 +712,9 @@
     $('sBest').textContent = `${km(res.best.x)} E, ${km(res.best.y)} N`;
     $('sBestSub').textContent = 'km from the map corner';
     $('sArea').textContent = res.levels[0.9].areaKm2.toFixed(1) + ' km²';
-    $('sAreaSub').textContent = `50% area ${res.levels[0.5].areaKm2.toFixed(2)} km²`;
+    const used = state.reports.filter((r) => !r.first).length;
+    const goal = res.levels[0.9].areaKm2 < 1;
+    $('sAreaSub').textContent = `${goal ? 'Under 1 km² with' : 'Goal under 1 km². So far'} ${used} detector${used === 1 ? '' : 's'}`;
     $('sQ').textContent = fmtQ(res.q.median) + ' g/s';
     $('sQSub').textContent = `90% range ${fmtQ(res.q.p05)} to ${fmtQ(res.q.p95)}`;
     if (state.reveal) {
@@ -678,7 +739,7 @@
     state.reports.forEach((r, i) => {
       const tr = document.createElement('tr');
       const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? 'Detected' : 'Clear';
-      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
+      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
       tb.appendChild(tr);
     });
     tb.querySelectorAll('button').forEach((b) =>
@@ -711,6 +772,7 @@
   canvas.addEventListener('click', (e) => {
     const w = eventToWorld(e);
     const i = nearestReport(w);
+    if (i >= 0 && state.reports[i].first) return; // the first alarm stays put
     if (i >= 0) {
       state.reports.splice(i, 1);
       schedule();
@@ -734,6 +796,14 @@
       const p = res.posterior[iy * res.n + ix];
       lines.push(`Chance the source is in this ${res.cell} m cell: ${(p * 100).toFixed(p < 0.001 ? 3 : 1)}%`);
       if (state.hazard) lines.push(`Hazard chance here: ${Math.round(state.hazard[iy * res.n + ix] * 100)}%`);
+      if (state.hint && state.hint.picks.length) {
+        const h = state.hint;
+        const gx = Math.min(h.grid - 1, Math.max(0, Math.floor(w.x / h.step)));
+        const gy = Math.min(h.grid - 1, Math.max(0, Math.floor(w.y / h.step)));
+        const best = h.picks[0].info;
+        const val = best > 0 ? Math.round((h.info[gy * h.grid + gx] / best) * 100) : 0;
+        lines.push(`A detector here is worth ${val}% of the best spot`);
+      }
       lines.push('Click to add a detector');
     } else {
       lines.push('Click to add a detector');
@@ -782,8 +852,16 @@
     }
     regenerate();
   });
-  $('undo').addEventListener('click', () => { state.reports.pop(); schedule(); });
-  $('clear').addEventListener('click', () => { state.reports = []; schedule(); });
+  $('undo').addEventListener('click', () => {
+    if (state.reports.length && !state.reports[state.reports.length - 1].first) state.reports.pop();
+    schedule();
+  });
+  $('clear').addEventListener('click', () => { state.reports = state.reports.filter((r) => r.first); schedule(); });
+  $('showHint').addEventListener('change', schedule);
+  $('placeBest').addEventListener('click', () => {
+    if (state.hint && state.hint.picks.length) addReport(state.hint.picks[0].x, state.hint.picks[0].y);
+  });
+  document.querySelectorAll('input[name=kind]').forEach((el) => el.addEventListener('change', schedule));
   $('showHazard').addEventListener('change', schedule);
   $('hazardLevel').addEventListener('change', schedule);
   $('threshold').addEventListener('change', () => { if (state.reveal) draw(); });

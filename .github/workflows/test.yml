@@ -5,19 +5,11 @@ on:
   pull_request:
 
 jobs:
-  heatcore:
-    runs-on: ubuntu-latest
-    container: swift:5.10
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift build
-      - run: swift test
-
-  plume:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test plume/plume-core.test.js
+      - run: npm test

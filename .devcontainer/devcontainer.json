@@ -1,10 +1,12 @@
 {
-  "name": "HeatCore (Swift)",
-  "image": "swift:5.10",
-  "postCreateCommand": "swift build",
-  "customizations": {
-    "vscode": {
-      "extensions": ["swiftlang.swift-vscode"]
+  "name": "Source Tracking Simulator",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "postAttachCommand": "npm start",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": {
+      "label": "Simulator",
+      "onAutoForward": "openPreview"
     }
   }
 }
