@@ -155,3 +155,76 @@ test('Hazard probability is a probability and is high near the true plume', () =
   assert.ok(h[downwind] > 0.4, `downwind ${h[downwind]}`);
   assert.ok(h[upwind] < 0.1, `upwind ${h[upwind]}`);
 });
+
+test('Report outcome probabilities sum to 1', () => {
+  const out = new Float64Array(16);
+  for (const c of [0, 0.004, 0.1, 2, 50]) {
+    for (const kind of ['binary', 'reading']) {
+      const k = P.outcomeProbs(c, kind, 0.1, P.DEFAULT_SENSOR, out);
+      let s = 0;
+      for (let i = 0; i < k; i++) {
+        assert.ok(out[i] >= -1e-12);
+        s += out[i];
+      }
+      close(s, 1, 1e-9, `${kind} at ${c}`);
+    }
+  }
+});
+
+test('First alarm lands inside the real plume', () => {
+  const rng = P.mulberry32(5);
+  const met = { windFrom: 120, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 10 };
+  const sc = P.makeScenario({ domain: 8000, met, q: 200, rng });
+  const a = P.firstAlarm(sc, met, 0.1, rng);
+  assert.ok(a, 'found a point');
+  assert.ok(P.concentrationAt(sc.source, a, P.trueMet(sc, met)) >= 0.3);
+});
+
+// Start from the first alarm plus two random detectors, then add four more
+// either at random or at the top hint. Returns the final 90% area in km^2.
+function finalArea(kind, strategy, seed) {
+  const rng = P.mulberry32(seed);
+  const met = {
+    windFrom: rng() * 360,
+    windSpeed: 2 + rng() * 4,
+    stability: ['B', 'C', 'D', 'E'][seed % 4],
+    terrain: 'open',
+    releaseHeight: 0,
+    windDirSigma: 10,
+  };
+  const sc = P.makeScenario({ domain: 8000, met, q: 300, rng });
+  const srng = P.mulberry32(seed * 7 + 1);
+  const reports = [P.simulateReport(sc, met, P.firstAlarm(sc, met, 0.1, rng), kind, { threshold: 0.1, confirmed: kind === 'binary' }, srng)];
+  for (let i = 0; i < 2; i++) reports.push(P.simulateReport(sc, met, { x: rng() * 8000, y: rng() * 8000 }, kind, { threshold: 0.1 }, srng));
+  let r = P.infer(reports, met, { grid: 40 });
+  for (let step = 0; step < 4; step++) {
+    const p =
+      strategy === 'hint'
+        ? P.suggestNext(r, { kind, threshold: 0.1, exclude: reports, top: 1, locations: 100 }, P.mulberry32(seed + step)).picks[0]
+        : { x: rng() * 8000, y: rng() * 8000 };
+    reports.push(P.simulateReport(sc, met, p, kind, { threshold: 0.1 }, srng));
+    r = P.infer(reports, met, { grid: 40 });
+  }
+  return r.levels[0.9].areaKm2;
+}
+
+test('Following the hint shrinks the search area faster than random placement', () => {
+  const seeds = [300, 301, 302, 303, 304, 305];
+  const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  for (const [kind, factor] of [['reading', 0.5], ['binary', 1]]) {
+    const random = median(seeds.map((s) => finalArea(kind, 'random', s)));
+    const hint = median(seeds.map((s) => finalArea(kind, 'hint', s)));
+    assert.ok(hint < random * factor, `${kind}: hint ${hint.toFixed(1)} km² vs random ${random.toFixed(1)} km²`);
+  }
+});
+
+test('A confirmed alarm rules out the false alarm explanation', () => {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 0 };
+  const alarm = { x: 4000, y: 4000, kind: 'binary', detected: true, threshold: 0.1 };
+  const r1 = P.infer([alarm], met, { grid: 32 });
+  const r2 = P.infer([{ ...alarm, confirmed: true }], met, { grid: 32 });
+  // Cells downwind of the alarm can never send a plume to it.
+  const downwind = Math.floor(4000 / r1.cell) * r1.n + Math.floor(7000 / r1.cell);
+  assert.ok(r1.posterior[downwind] > 0, 'unconfirmed alarm leaves some weight everywhere');
+  assert.ok(r2.posterior[downwind] < r1.posterior[downwind] / 100, 'confirmed alarm removes it');
+});

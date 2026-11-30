@@ -6,7 +6,7 @@ formulas and published tables, and none of them holds unit data.
 | Tool | What it does | Runs on | Status |
 | --- | --- | --- | --- |
 | [Heat stress planner](#1-보호의-열-스트레스-플래너-heat-stress-planner-for-protective-gear) | Work/rest cycles, water and crew rotation for work in protective gear, from WBGT and MOPP level | iPhone (Swift) | Prototype awaiting medical review |
-| [Source tracking simulator](plume/README.md) | Place detectors on a map and estimate where a hidden chemical release came from | Any browser | Training toy, synthetic data only |
+| [Source tracking simulator](plume/README.md) | Place detectors on a map, estimate where a hidden chemical release came from, and get hints for where to look next | Any browser | Training toy, synthetic data only |
 
 ## Shared rules
 

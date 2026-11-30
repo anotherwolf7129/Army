@@ -3,9 +3,10 @@
 Part of [Army Tools](../README.md).
 
 A browser training toy. A hidden chemical release sits somewhere on an 8 × 8 km
-map. You place detectors, each one sends back a report, and the map shows where
-the release most likely came from, how big the search area is and how strong the
-release probably was.
+map and one detector has just alarmed. You place more detectors, each one sends
+back a report, and the map shows where the release most likely came from, how big
+the search area is and how strong the release probably was. A hint shows where
+the next detector would help most.
 
 > **This is a training toy with synthetic data.** It assumes flat ground, steady
 > wind and one continuous release at ground level. It must never guide a real
@@ -32,13 +33,18 @@ node --test plume/plume-core.test.js   # model and inference tests
 1. Set the weather report. Stability follows from wind speed and sky by default.
 2. Pick the report type. **Detect / clear** is a yes or no at the alarm level.
    **Reading** is a concentration in mg/m³.
-3. Click the map to place detectors, or drop six at random. Click a detector to
+3. Every scenario opens with a **first alarm**, a confirmed detection somewhere
+   inside the real plume. That is where tracking starts.
+4. Click the map to place detectors, or drop six at random. Click a detector to
    remove it. Switch to **I enter it** to type in your own reports.
-4. Read the result. Solid and dashed lines enclose 50% and 90% of the
+5. Follow or beat the hint. Rings marked Try 1 to 3 show where one more report
+   would narrow down the source the most. **Place at best spot** drops a detector
+   on Try 1. The goal is a 90% area under 1 km² with as few detectors as possible.
+6. Read the result. Solid and dashed lines enclose 50% and 90% of the
    probability. The cross is the single most likely cell.
-5. Press **Reveal truth** to see the real source, its plume at the alarm level and
+7. Press **Reveal truth** to see the real source, its plume at the alarm level and
    how far off the estimate was.
-6. Turn on **Downwind hazard area** to see where the concentration likely passes
+8. Turn on **Downwind hazard area** to see where the concentration likely passes
    the hazard level, given everything still uncertain about the source.
 
 Changing the weather or the release rate replays the simulated reports from the
@@ -48,7 +54,7 @@ same hidden release, so the reports always match the controls.
 
 | File | What it is |
 | --- | --- |
-| `plume-core.js` | Plume model, report likelihoods, grid inference, hazard sampling |
+| `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `plume-core.test.js` | Tests, including a calibration check |
 | `index.html` | The page. Canvas map, controls and report table |
 
@@ -84,6 +90,41 @@ and the release rate panel shows the median and 5 to 95% range.
 area held the true source 28 times (93%). The test suite repeats this with 20
 scenarios and fails below 75%.
 
+**First alarm.** The first report of each scenario is placed where the real plume
+reads at least three times the alarm level, and it is treated as confirmed, so it
+cannot be a false alarm. Without that, a run of clear reports let the model
+explain everything as two false alarms plus a tiny release anywhere on the map,
+and the search area spread over most of it.
+
+**Next detector hint.** About 120 likely source locations are drawn from the
+current answer, each with 8 draws of release rate and wind error. For every spot
+on a 24 × 24 grid the hint works out the chance of each possible report there.
+Detect / clear has two outcomes. Readings are grouped into ten bands from 0.003
+to 30 mg/m³. The score is the expected information about the source location,
+in bits.
+
+```
+info = H(report) − average over locations of H(report | location)
+```
+
+Release rate and wind error are averaged out inside each location, so a spot
+that would only pin down the rate scores low. The three best spots are shown at
+least 1 km apart and never on top of an existing detector.
+
+**Does the hint help?** Fourteen random scenarios started from the first alarm
+and two random detectors, then added six more either at random or at Try 1.
+
+| Reports | Placement | Median 90% area | Median miss | Truth inside 90% area |
+| --- | --- | --- | --- | --- |
+| Detect / clear | Random | 8.2 km² | 1,076 m | 14 of 14 |
+| Detect / clear | Hint | 2.8 km² | 633 m | 13 of 14 |
+| Reading | Random | 7.0 km² | 1,442 m | 14 of 14 |
+| Reading | Hint | 0.3 km² | 148 m | 11 of 14 |
+
+With readings the hint pins the source to a few hundred metres, but the 90% area
+then holds the truth slightly less often than 90%. The tests check that the hint
+beats random placement for both report types.
+
 **Hazard area.** 160 sources are drawn from the answer, each with its own rate and
 wind direction. A cell is shaded where at least 10% of those plumes pass the
 hazard level.
@@ -111,7 +152,8 @@ hazard level.
 
 1. Terrain from a public elevation model, starting with valley channelling
 2. Puff releases and report times, so the answer narrows as reports arrive
-3. Suggest where the next detector would shrink the search area the most
+3. A scored challenge mode that hides the hint and compares your placements with
+   it afterwards
 4. Port `plume-core.js` to Swift next to `HeatCore` for an offline iPhone screen
 
 ## Sources
