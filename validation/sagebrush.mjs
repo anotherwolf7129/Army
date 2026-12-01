@@ -115,7 +115,7 @@ function samplerXY(s) {
 }
 
 // One case is a single 10 minute bag period with that period's weather.
-export function buildCases(iops, { stability = 'solar', height = 10 } = {}) {
+export function buildCases(iops, { stability = 'solar', height = 10, terrain = 'open' } = {}) {
   const cases = [];
   for (const iop of iops) {
     const pts = iop.samplers.map(samplerXY);
@@ -142,7 +142,7 @@ export function buildCases(iops, { stability = 'solar', height = 10 } = {}) {
         windFrom: wd,
         windSpeed: ws,
         stability: cls,
-        terrain: 'open',
+        terrain,
         releaseHeight: RELEASE_HEIGHT,
         windDirSigma: 10,
       };
@@ -351,7 +351,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
 
   for (const stab of stabs) {
-    const cases = buildCases(iops, { stability: stab });
+    const cases = buildCases(iops, { stability: stab, terrain: arg('--ground', 'open') });
     const steady = cases.filter((c) => !c.lightWind);
     const run = {
       cases: cases.length,

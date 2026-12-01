@@ -76,6 +76,10 @@ report.
   On Sagebrush these standard methods score worse than the earlier sunlight
   thresholds, because they expose the model's tendency to read high near the
   ground (validation/README.md). Next: correct that spread at short range.
+  Done: the measured cloud width and depth matched Briggs's rough ground
+  curves, not the open country ones. Rough ground is now the default, and with
+  it the median miss with 8 readings fell from 325 m to 157 m with the 90% area
+  holding the source 90% of the time.
 
 **Check.** Station values in the page match KMA's own records for a past date.
 Passed for central Seoul, 30 Nov 2022 09:00 KST: the page's 10 minute wind at
@@ -145,7 +149,8 @@ keeps its "not yet validated" warning.
   usually passed in the field.
 
 * Confirm the Briggs urban σz coefficient for E‑F against the printed page of the
-  1982 handbook (Table 4.5, page 30).
+  1982 handbook (Table 4.5, page 30). More important now that rough ground is
+  the default: it sets the cloud depth on stable nights.
 * Move heavy computation into a Web Worker so the page stays responsive. With
   terrain on, an update takes about a second.
 * A measured or forecast mixing depth instead of the stability default.
