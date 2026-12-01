@@ -111,6 +111,16 @@ alarm inside the true cloud. Add detectors by clicking or with the top
 suggestion, then **Reveal true source** to see the true source, its true cloud
 and how far off the estimate was.
 
+**Find a place and background map** (Map area). Type a place name or address and
+press **Search**, then pick a result to centre the map there. **Background map**
+draws OpenStreetMap, or VWorld street and satellite maps when the page has a
+VWorld key, under the estimate. Both are online services run by others: the
+search receives the words typed and the map service receives the area viewed. For
+practice that is fine. For a real location that must stay private, leave them off
+and type the latitude and longitude, which works fully offline. The background
+map is off by default and turns on only when chosen, or after a place search from
+the same service.
+
 **Map area** sets the map size (4, 8 or 16 km across) and, optionally, where on
 Earth it is. With a centre latitude and longitude set, reports can be entered and
 read in latitude and longitude, and the result shows the most likely source in
@@ -188,12 +198,14 @@ and the alarm level.
 | `index.html` | The page. Canvas map, controls and report table |
 | `terrain.js` | Elevation reader (GeoTIFF, ASCII grid), local map frame, shaded relief |
 | `wind.js` | Terrain wind (mass-consistent layer), streamlines, plumes that follow them. Starts from one typed wind or from station winds |
+| `basemap.js` | Optional background map tiles (OpenStreetMap, VWorld) placed on the local map frame, and place search |
 | `stations.js` | Reads weather station files (KMA AWS or any table with station, time, wind, position), averages them for the report time and spreads them over the map |
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `test/plume-core.test.js` | Tests, including calibration and hint checks |
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
 | `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
+| `test/basemap.test.js` | Tile numbering, zoom choice, full coverage of the map with no gaps, search result reading |
 | `test/stations.test.js` | Station file reading (EUC-KR, Korean headers, relocation history), averaging, interpolation, and the wind solver with a varying starting wind |
 | `test/validation.test.js` | Fast checks on the field data file and its helpers |
 | `validation/sagebrush.mjs` | Scores the model and the estimate against Project Sagebrush Phase 1 (`npm run validate`) |

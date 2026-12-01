@@ -131,6 +131,12 @@ keeps its "not yet validated" warning.
 
 ## Smaller items
 
+* Place search and a background map for people who do not know coordinates.
+  Done with OpenStreetMap. VWorld (Korean street and satellite maps, better
+  Korean place search) is wired in and waits for a key. Off by default because
+  both send the place or area to the service. Still to do: a downloaded map of one
+  area for use with no network.
+
 * MGRS coordinates for report entry and display, since that is how positions are
   usually passed in the field.
 
