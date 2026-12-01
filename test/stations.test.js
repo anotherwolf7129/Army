@@ -22,7 +22,7 @@ test('EUC-KR files with Korean KMA headers are read, gust columns ignored', () =
   assert.equal(obs.observations.length, 45); // 46 rows, one missing value (-99) skipped
   assert.equal(obs.observations[0].windFrom, 270); // 풍향, not 최대순간풍향
   assert.equal(obs.observations[0].windSpeed, 3);
-  assert.match(obs.notes.join(' '), /1 row/);
+  assert.match(obs.notes.join(' '), /1 reading/);
   const sites = S.parseTable(S.decodeText(fx('stations_sites_euckr.csv')), 'sites');
   assert.equal(sites.sites.length, 4);
 });

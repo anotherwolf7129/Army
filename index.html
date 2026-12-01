@@ -840,12 +840,19 @@
     const win = Number($('wxWindow').value) || 10;
     const { stations, missing } = Stations.stationWinds(wx.data, { time, window: win });
     const msgs = [`${wx.data.files.join(', ')}.`];
-    if (!wx.data.observations.length) msgs.push('These files hold no wind observations. Load an observation file too.');
-    if (missing.length) msgs.push(`No position for station${missing.length === 1 ? '' : 's'} ${missing.join(', ')}. Load a station list with latitude and longitude.`);
+    const notes = []; // warnings after the summary
+    // "a, b, c and 4 more"
+    const ids = (arr, max = 5) => {
+      const list = arr.map((u) => u.id || u);
+      return list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', ');
+    };
+    if (!wx.data.observations.length) notes.push('These files hold no wind observations. Load an observation file too.');
+    if (missing.length && !stations.length) notes.push('No station has a position. Load a station list with latitude and longitude.');
+    else if (missing.length) msgs.push(`${missing.length === 1 ? 'Station' : 'Stations'} ${ids(missing)} ${missing.length === 1 ? 'has' : 'have'} no position in the station list and ${missing.length === 1 ? 'is' : 'are'} skipped.`);
     wx.used = [];
     wx.all = stations;
     if (!state.frame) {
-      msgs.push('Set the map centre so the stations can be placed.');
+      notes.push('Set the map centre so the stations can be placed.');
     } else {
       const c = DOMAIN / 2;
       wx.excluded = wx.excluded || new Set();
@@ -856,29 +863,37 @@
         st.dist = Math.hypot(p.x - c, p.y - c);
         if (st.dist <= STATION_RANGE && !wx.excluded.has(st.id)) wx.used.push(st);
       }
-      if (wx.excluded.size) msgs.push(`Left out by you: ${[...wx.excluded].join(', ')}.`);
-      // Stations well above the others often see a different wind.
-      const near = stations.filter((u) => u.dist <= STATION_RANGE && Number.isFinite(u.elev));
-      if (near.length >= 3) {
-        const hs = near.map((u) => u.elev).sort((a, b) => a - b);
-        const mid = hs[hs.length >> 1];
-        const high = wx.used.filter((u) => Number.isFinite(u.elev) && u.elev - mid > 150);
-        if (high.length) msgs.push(`${high.map((u) => u.id).join(', ')} ${high.length === 1 ? 'stands' : 'stand'} more than 150 m above the other stations and may see a different wind. Consider leaving ${high.length === 1 ? 'it' : 'them'} out.`);
-      }
-      if (stations.length && !wx.used.length) msgs.push(`None of the stations is within ${STATION_RANGE / 1000} km of the map centre.`);
-      else if (wx.used.length) {
+      // Warnings are about stations on or near the map, where they matter most.
+      const margin = 2000;
+      const onMap = (u) => u.x > -margin && u.y > -margin && u.x < DOMAIN + margin && u.y < DOMAIN + margin;
+      if (stations.length && !wx.used.length && !wx.excluded.size) {
+        const nearest = Math.min(...stations.map((u) => u.dist));
+        notes.push(
+          `The nearest station is ${Math.round(nearest / 1000)} km from the map centre, beyond the ${STATION_RANGE / 1000} km limit, so none are used.` +
+            (nearest > 300000 ? ' Set the map centre near the stations. The example map sits at 0° N 0° E on purpose, far from any real station.' : ' Move the map centre closer to the stations.'),
+        );
+      } else if (wx.used.length) {
         const nearest = Math.min(...wx.used.map((u) => u.dist));
         msgs.push(`Using ${wx.used.length} station${wx.used.length === 1 ? '' : 's'}, the nearest ${(nearest / 1000).toFixed(1)} km from the map centre.`);
-        if (nearest > 10000) msgs.push('The nearest is over 10 km away, so the wind on the map is a guess.');
-        const unsteady = wx.used.filter((u) => u.steadiness < 0.7 && u.count > 1);
-        if (unsteady.length) msgs.push(`The wind swung around at ${unsteady.map((u) => u.id).join(', ')} during the averaging time.`);
+        if (nearest > 10000) notes.push('That is over 10 km, so the wind on the map is a guess.');
+        // Stations well above the others often see a different wind.
+        const withHeight = wx.used.filter((u) => Number.isFinite(u.elev));
+        if (withHeight.length >= 3) {
+          const hs = withHeight.map((u) => u.elev).sort((x, y) => x - y);
+          const mid = hs[hs.length >> 1];
+          const high = withHeight.filter((u) => u.elev - mid > 150 && onMap(u));
+          if (high.length) notes.push(`${ids(high)} ${high.length === 1 ? 'stands' : 'stand'} more than 150 m above the other stations and may see a different wind. Consider leaving ${high.length === 1 ? 'it' : 'them'} out.`);
+        }
+        const unsteady = wx.used.filter((u) => u.steadiness < 0.7 && u.count > 1 && onMap(u));
+        if (unsteady.length) notes.push(`The wind swung around at ${ids(unsteady)} on or near the map during the averaging time.`);
       }
+      if (wx.excluded.size) msgs.push(`Left out by you: ${ids([...wx.excluded])}.`);
     }
-    if (!stations.length && wx.data.observations.length) msgs.push(Number.isFinite(time) ? `No observations in the ${win} minutes up to ${Stations.formatTime(time)}.` : 'No observations found.');
-    msgs.push(...wx.data.notes);
-    const warn = !stationsActive() && $('useStations').checked;
-    el.classList.toggle('warn', warn || msgs.some((t) => /over 10 km|swung|No position|No observations|None of|more than 150 m/.test(t)));
-    el.textContent = msgs.join(' ');
+    if (!stations.length && wx.data.observations.length) notes.push(Number.isFinite(time) ? `No observations in the ${win} minutes up to ${Stations.formatTime(time)}.` : 'No observations found.');
+    const warn = (!stationsActive() && $('useStations').checked) || notes.length > 0;
+    el.classList.toggle('warn', warn);
+    // What is used first, then warnings, then where the data came from.
+    el.textContent = [...msgs.slice(1), ...notes, msgs[0], ...wx.data.notes].join(' ');
     // Station table, nearest first.
     const tb = list.querySelector('tbody');
     tb.innerHTML = '';
