@@ -363,7 +363,53 @@
     return { windFrom, windSpeed: ss / sw };
   }
 
+  // ---------------------------------------------------------------------------
+  // Cloud from KMA synoptic hourly data
+  // ---------------------------------------------------------------------------
+
+  // KMA synoptic (ASOS) hourly text from kma_sfctm2.php has 46 columns in a
+  // fixed order (TM STN WD WS ... WW CA_TOT CA_MID CH_MIN CT ...). Names repeat
+  // in its header (three GST, four RN), so columns are taken by position.
+  // CA_TOT is total cloud in tenths, CH_MIN the lowest cloud base in hundreds
+  // of metres. Negative values mean not observed. The relay sends a short
+  // form with a header "TM STN WS CA_TOT CH_MIN", which is read by name.
+  // SI is solar radiation over the hour ending at TM, in MJ/m2.
+  const ASOS_COLS = { time: 0, id: 1, ws: 3, cloud: 25, cloudMid: 26, ceiling: 27, si: 34 };
+
+  function parseCloud(text) {
+    const lines = text.split(/\r?\n/);
+    let named = null;
+    const out = [];
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith('#')) {
+        const h = line.replace(/^#\s*/, '').split(/\s+/).map(norm);
+        if (h.includes('ca_tot') && h.includes('ch_min')) named = { time: 0, id: h.indexOf('stn'), ws: h.indexOf('ws'), cloud: h.indexOf('ca_tot'), ceiling: h.indexOf('ch_min'), si: h.indexOf('si') };
+        continue;
+      }
+      const f = line.split(/\s+/);
+      const c = named || (f.length === 46 ? ASOS_COLS : null);
+      if (!c || !/^\d{12}$/.test(f[c.time])) continue;
+      const cloud = num(f[c.cloud]);
+      const ceil = num(f[c.ceiling]);
+      const ws = num(f[c.ws]);
+      const si = c.si >= 0 ? num(f[c.si]) : NaN;
+      out.push({
+        id: f[c.id],
+        time: parseTime(f[c.time]),
+        cloud: Number.isFinite(cloud) && cloud >= 0 && cloud <= 10 ? cloud : NaN,
+        ceilingM: Number.isFinite(ceil) && ceil >= 0 ? ceil * 100 : NaN,
+        windSpeed: Number.isFinite(ws) && ws >= 0 ? ws : NaN,
+        // Mean solar radiation over the hour, W/m2.
+        radiation: Number.isFinite(si) && si >= 0 ? (si * 1e6) / 3600 : NaN,
+      });
+    }
+    return out;
+  }
+
   return {
+    parseCloud,
     decodeText,
     parseTime,
     formatTime,

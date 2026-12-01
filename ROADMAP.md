@@ -72,6 +72,10 @@ report.
 * Show station height and let the user leave a station out. Done, after the
   first real data showed a hilltop station (Namsan, 267 m) bending the whole map.
 * Stability from measured sunlight or cloud at the nearest synoptic station.
+  Done: EPA's SRDT method by day, Turner's method at night (EPA-454/R-99-005).
+  On Sagebrush these standard methods score worse than the earlier sunlight
+  thresholds, because they expose the model's tendency to read high near the
+  ground (validation/README.md). Next: correct that spread at short range.
 
 **Check.** Station values in the page match KMA's own records for a past date.
 Passed for central Seoul, 30 Nov 2022 09:00 KST: the page's 10 minute wind at

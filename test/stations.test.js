@@ -157,3 +157,19 @@ test('station height is read from the KMA list and passed through', () => {
   assert.equal(stations.find((s) => s.id === '419').elev, 267.05);
   assert.equal(stations.find((s) => s.id === '108').elev, 85.67);
 });
+
+test('cloud cover and cloud height are read from KMA hourly data', () => {
+  const rows = S.parseCloud(S.decodeText(fx('kma/asos_hr_202211300900_108.txt')));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, '108');
+  assert.equal(rows[0].cloud, 0); // clear, with a full hour of sunshine (SS 1.0)
+  assert.ok(Number.isNaN(rows[0].ceilingM)); // no cloud base given (-9)
+  assert.equal(rows[0].windSpeed, 4.1);
+  assert.ok(Math.abs(rows[0].radiation - 130.6) < 0.1); // SI 0.47 MJ/m2 over the hour
+  // The relay's short form, read by name.
+  const short = S.parseCloud('# TM STN WS CA_TOT CH_MIN SI\n202211300900 108 4.1 7 12 1.8\n202211300900 119 2.0 -9 -9 -9\n');
+  assert.equal(short[0].radiation, 500);
+  assert.ok(Number.isNaN(short[1].radiation));
+  assert.deepEqual([short[0].cloud, short[0].ceilingM], [7, 1200]);
+  assert.ok(Number.isNaN(short[1].cloud));
+});

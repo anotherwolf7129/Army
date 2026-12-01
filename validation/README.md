@@ -119,12 +119,36 @@ all readings case (78%). Full numbers are in `results.json`.
 * This is one site: flat desert, afternoon, short range. It says nothing yet
   about terrain, night, cities or puffs. The roadmap gate is not passed.
 
+## Stability methods compared
+
+How fast a cloud spreads depends on the air stability class, and there is more
+than one standard way to set it. Wind 2 m/s or more, model error 0.7:
+
+| Stability from | Peak, model ÷ measured | 8 readings: miss, 90% held | 8 alarms: miss, 90% held | All readings: 90% held |
+| --- | --- | --- | --- | --- |
+| Pasquill table, sunlight thresholds 600 / 300 / 50 W/m² | 2.8 | 229 m, 87% | 325 m, 94% | 76% |
+| Wind direction spread (σθ) | 3.5 | 279 m, 83% | 325 m, 92% | 59% |
+| Turner's method, clear sky assumed | 4.4 | 325 m, 78% | 331 m, 89% | 49% |
+| EPA SRDT from measured sunlight | 4.9 | 325 m, 75% | 331 m, 87% | 47% |
+
+Turner's method and SRDT are the documented methods (US EPA,
+EPA-454/R-99-005, section 6.4, Tables 6-4 to 6-7), and they are what the page now
+uses with KMA data. On these afternoons they give more stable classes (mostly C
+and D) than the first row, whose sunlight thresholds are a common reading of the
+Pasquill table but were not taken from a primary source. More stable means a
+narrower cloud and higher predicted peaks, and the model already reads high. So
+the documented methods score worse here, not because they are wrong but because
+they expose the model's own bias: near the ground and within a few kilometres,
+the Briggs curves spread this cloud too little. That bias is the next thing to
+fix. Full numbers: `results-stability.json`.
+
 ## Run it
 
 ```sh
 npm run validate            # full run, several minutes
 npm run validate -- --quick # coarser grid, one draw, about 1.5 minutes
 node validation/sagebrush.mjs --stability solar --model-error 1.0 --json out.json
+node validation/sagebrush.mjs --stability srdt   # or turner, sigma, all
 ```
 
 `npm test` includes a fast check that the data file loads and is unchanged.
