@@ -330,7 +330,7 @@
   </div>
 
   <div>
-    <div class="lightwind" id="lightWind" role="alert" hidden><b>Light wind, estimate not reliable.</b> In a real tracer trial with wind under 2 m/s, the most likely source was 2 to 4 km from the true one and the search area almost never held it. Light wind changes direction, so the source may lie in any direction the wind came from recently. Treat the X and the outline as rough, and get fresh wind readings.</div>
+    <div class="lightwind" id="lightWind" role="alert" hidden><b>Light wind, estimate not reliable.</b> Under 2 m/s the map allows for the cloud wandering and for the wind direction being far off, so the search area is much larger. Even so, in a real tracer trial with wind this light the most likely source was over 1 km from the true one and the search area held it only about half the time. Treat the X and the outline as rough, and get fresh wind readings.</div>
     <div class="guide" id="guide" role="status"></div>
     <div class="mapwrap">
       <div class="tiles" id="tiles" hidden aria-hidden="true"></div>
@@ -519,7 +519,8 @@
       stability: $('stability').value,
       terrain: $('terrain').value,
       releaseHeight: Math.max(0, num('releaseHeight', 0)),
-      windDirSigma: Math.max(0, num('windDirSigma', 10)),
+      // Below 2 m/s the direction is widened (validation/README.md).
+      windDirSigma: P.lightWindDirSigma(num('windSpeed', 3), Math.max(0, num('windDirSigma', 10))),
     };
   }
 
@@ -1090,7 +1091,7 @@
       state.hazard = null;
       state.hint = null;
     } else {
-      state.result = P.infer(used, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7, transport: currentTransport() });
+      state.result = P.infer(used, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: P.dirSteps(m.windDirSigma), transport: currentTransport() });
       state.result.misfit = state.result.misfit.map((i) => usedIdx[i]);
       state.hazard = $('showHazard').checked
         ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))

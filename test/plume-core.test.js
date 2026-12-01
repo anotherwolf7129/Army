@@ -266,3 +266,31 @@ test('consistent reports are not flagged', () => {
   ];
   assert.deepEqual(P.infer(reports, met, { grid: 32, nQ: 12 }).misfit, []);
 });
+
+test('meander is used only in light wind unless asked for', () => {
+  const base = { windFrom: 270, stability: 'D', terrain: 'open', releaseHeight: 0 };
+  assert.equal(P.meanderFraction({ ...base, windSpeed: 3 }), 0);
+  assert.ok(P.meanderFraction({ ...base, windSpeed: 3, meander: true }) > 0);
+  const f = P.meanderFraction({ ...base, windSpeed: 1 });
+  assert.ok(Math.abs(f - 0.5 / 1.5) < 1e-12, 'F = 2sv^2/(2sv^2+u^2) with sv 0.5');
+  assert.equal(P.meanderFraction({ ...base, windSpeed: 1, meander: false }), 0);
+});
+
+test('random plume reaches crosswind and stays out of the upwind half', () => {
+  const met = { windFrom: 270, windSpeed: 0.8, stability: 'E', terrain: 'open', releaseHeight: 0 };
+  const src = { x: 4000, y: 4000, q: 100 };
+  const at = (m, p) => P.flatTransport(m).source(src).at(p);
+  const p = { x: 4300, y: 4600 }; // 300 m downwind, 600 m to the side
+  assert.ok(at(met, p) > 10 * at({ ...met, meander: false }, p), 'meander adds tracer well off the centre line');
+  assert.equal(at(met, { x: 3400, y: 4000 }), 0, 'nothing upwind');
+});
+
+test('light wind widens the direction spread', () => {
+  assert.equal(P.lightWindDirSigma(3, 10), 10);
+  assert.equal(P.lightWindDirSigma(2, 10), 10);
+  assert.equal(P.lightWindDirSigma(1, 10), 60);
+  assert.equal(P.lightWindDirSigma(0.2, 10), 90);
+  assert.equal(P.lightWindDirSigma(1.9, 25), 25, 'never narrower than the typed spread');
+  assert.equal(P.dirSteps(10), 7);
+  assert.equal(P.dirSteps(60), 13);
+});

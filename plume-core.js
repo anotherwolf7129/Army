@@ -167,6 +167,63 @@
     return c * 1000; // g/m^3 -> mg/m^3
   }
 
+  // ---------------------------------------------------------------------------
+  // Light wind: plume meander (after AERMOD)
+  // ---------------------------------------------------------------------------
+
+  // In light wind there is hardly a downwind: the tracer wanders around the
+  // source. AERMOD (US EPA, Cimorelli et al. 2005; EPA low wind white paper)
+  // blends the usual plume with a "random" plume spread evenly over the full
+  // circle, weighted by the share of horizontal wind energy that is random,
+  // 2 sv^2 / (2 sv^2 + u^2) close to the source, where u is the mean wind and
+  // sv the crosswind gustiness. sv is taken as 0.5 m/s, the floor it keeps as
+  // the wind dies (Hanna 1990) and AERMOD's LOWWIND1 minimum, unless measured.
+  const SIGMA_V_MIN = 0.5;
+
+  // The meander is used only below LIGHT_WIND unless met.meander is true.
+  // Against Project Sagebrush (validation/README.md) it made the light wind
+  // estimates far more honest, but at 2 m/s and above it doubled the alarm
+  // search area without catching any more sources. met.meander false turns it
+  // off at every speed.
+  //
+  // Light wind also makes the reported direction unreliable: at Sagebrush the
+  // tower wind under 2 m/s was 100 degrees or more off where the tracer went.
+  // lightWindDirSigma widens the direction spread from 10 degrees at 2 m/s to
+  // 90 degrees (every direction within two spreads) at 0.4 m/s and below.
+  function lightWindDirSigma(u, sigma) {
+    const s = Number.isFinite(sigma) ? sigma : 10;
+    if (!(u < LIGHT_WIND)) return s;
+    return Math.max(s, Math.min(90, 10 + 50 * (LIGHT_WIND - Math.max(0, u))));
+  }
+
+  // Direction steps for a given spread, so wide spreads are not sampled coarsely.
+  function dirSteps(sigma) {
+    return sigma > 20 ? 13 : 7;
+  }
+
+  function meanderFraction(met) {
+    if (met.meander === false) return 0;
+    const u = Math.max(0, met.windSpeed || 0);
+    if (met.meander !== true && u >= LIGHT_WIND) return 0;
+    const sv = Math.max(SIGMA_V_MIN, met.sigmaV || 0);
+    return (2 * sv * sv) / (2 * sv * sv + u * u);
+  }
+
+  // The random plume at radial distance r from a ground or near ground
+  // release, Gaussian in the vertical with ground reflection, carried at the
+  // total horizontal wind speed. As in AERMOD's LOWWIND3 option it is kept to
+  // the downwind half circle, so it never sends tracer upwind: material is
+  // spread over pi r. `along` is the distance along the mean wind (negative
+  // upwind).
+  function randomPlumeValue(q, r, met, sig, H, along) {
+    if (!(r > MIN_X) || !(along > 0)) return 0;
+    const sv = Math.max(SIGMA_V_MIN, met.sigmaV || 0);
+    const u = Math.sqrt(Math.max(0, met.windSpeed || 0) ** 2 + 2 * sv * sv);
+    const sz = sig.z(r);
+    const c = (q / (Math.PI * r * u)) * (Math.sqrt(2 / Math.PI) / sz) * Math.exp(-(H * H) / (2 * sz * sz));
+    return c * 1000;
+  }
+
   // A transport turns a source into concentrations. This one is the straight
   // plume on flat ground. wind.js provides one that follows terrain. Both offer
   //   source(src, offsetDeg) -> { at(p), centerline(down) }
@@ -174,6 +231,7 @@
   function flatTransport(met) {
     const sig = sigmaFunctions(met.stability, met.terrain);
     const H = met.releaseHeight || 0;
+    const F = meanderFraction(met);
     const vecs = new Map();
     const vecFor = (off) => {
       let v = vecs.get(off);
@@ -192,7 +250,9 @@
           at(p) {
             const rx = p.x - src.x;
             const ry = p.y - src.y;
-            return plumeValue(src.q, rx * v.dx + ry * v.dy, rx * v.cx + ry * v.cy, met.windSpeed, sig, H);
+            const down = rx * v.dx + ry * v.dy;
+            const coherent = plumeValue(src.q, down, rx * v.cx + ry * v.cy, met.windSpeed, sig, H);
+            return F > 0 ? (1 - F) * coherent + F * randomPlumeValue(src.q, Math.hypot(rx, ry), met, sig, H, down) : coherent;
           },
           centerline(down) {
             return { x: src.x + down * v.dx, y: src.y + down * v.dy, nx: v.cx, ny: v.cy };
@@ -724,6 +784,11 @@
     DEFAULT_SENSOR,
     MODEL_ERROR_LN,
     LIGHT_WIND,
+    lightWindDirSigma,
+    dirSteps,
+    SIGMA_V_MIN,
+    meanderFraction,
+    randomPlumeValue,
     suggestStability,
     sigmaFunctions,
     windUnitVectors,

@@ -13,7 +13,8 @@ validation it must pass first.
 > **Prototype, not yet validated.** Today it assumes a steady wind (typed, or
 > spread from weather station files), simplified terrain flow and one continuous
 > release. Against one real tracer trial it did well in
-> steady wind and failed in light wind under 2 m/s (see
+> steady wind. In light wind under 2 m/s it is rough even with the meander
+> and wider direction spread it now uses there (see
 > [validation](validation/README.md)). Do not base real decisions on it. Real
 > incidents follow unit doctrine and approved systems.
 

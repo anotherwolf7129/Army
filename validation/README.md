@@ -114,8 +114,9 @@ all readings case (78%). Full numbers are in `results.json`.
   ground release, and its spread is a factor of about e (σ of 1.0 in log), wider
   than the 0.7 assumed. The release rate estimate absorbs this, which is why it
   comes out low from readings.
-* In light, shifting wind under 2 m/s the estimate is wrong and confidently so.
-  The page should warn when the reported wind is that light.
+* In light, shifting wind under 2 m/s the estimate was wrong and confidently so.
+  Meander and a wider direction spread made it far more honest (see Light wind
+  below) but it is still rough, and the page warns when the wind is that light.
 * This is one site: flat desert, afternoon, short range. It says nothing yet
   about terrain, night, cities or puffs. The roadmap gate is not passed.
 
@@ -187,6 +188,45 @@ published and the choice between them was made on this data, so the next field
 site is the real test. Light wind (test 1) still fails. Full numbers:
 `results-ground.json`.
 
+## Light wind
+
+Under 2 m/s there is hardly a downwind. Two things go wrong. The tracer wanders
+around the source instead of following a straight plume, and the reported wind
+direction is unreliable: in every light wind period of test 1 the tower wind
+pointed 100 degrees or more away from where the tracer went.
+
+The page now handles both, below 2 m/s only.
+
+* **Meander.** Following AERMOD, the US EPA regulatory model (Cimorelli et al.
+  2005, and the EPA white paper on low wind options), the usual plume is blended
+  with a "random" plume spread evenly around the source. The random share is
+  2σv² / (2σv² + u²), with u the mean wind and σv the crosswind gustiness, taken
+  as 0.5 m/s (Hanna 1990, and AERMOD's LOWWIND1 minimum). The random plume is
+  kept to the downwind half circle, as in AERMOD's LOWWIND3 option, so a
+  confirmed alarm still says something about where the source is not.
+* **Direction spread.** The wind direction uncertainty widens from 10 degrees at
+  2 m/s to 90 degrees at 0.4 m/s and below, and the search uses 13 direction
+  steps instead of 7 when the spread is over 20 degrees.
+
+Rough ground, SRDT stability, wind under 2 m/s (28 eight-detector draws):
+
+| Setting | 8 readings, median miss | 90% region holds the source | 8 alarms, median miss | 90% region holds the source |
+|---|---|---|---|---|
+| Neither (before) | 3381 m | 7% | 1921 m | 0% |
+| Wider direction only | 2967 m | 29% | 1909 m | 21% |
+| Meander only | 1792 m | 18% | 1291 m | 25% |
+| Both (now) | 1324 m | 46% | 1383 m | 64% |
+
+The price is a larger search area (median 16.5 km² for readings and 30 km² for
+alarms), which is the honest answer when the wind gives so little to go on.
+Light wind is still far from good. The most likely source is over a kilometre
+off and the 90% region holds it only half the time, so the page keeps its warning.
+
+The meander was also tried at every wind speed. At 2 m/s and above it doubled
+the alarm search area (4.3 to 8.7 km²) without catching any more sources, so it
+is used only in light wind. Results for 2 m/s and above are unchanged. Full
+numbers: `results-lightwind.json`.
+
 ## Run it
 
 ```sh
@@ -195,6 +235,10 @@ npm run validate -- --quick # coarser grid, one draw, about 1.5 minutes
 node validation/sagebrush.mjs --stability solar --model-error 1.0 --json out.json
 node validation/sagebrush.mjs --stability srdt   # or turner, sigma, all
 node validation/sagebrush.mjs --stability srdt --ground urban   # rough ground curves, as the page now uses
+node validation/sagebrush.mjs --stability srdt --ground urban --meander off --dir fixed   # light wind handling off
 ```
+
+`--meander auto` (default) uses it below 2 m/s, `on` at every speed. `--dir light`
+(default) widens the direction spread in light wind, `fixed` keeps 10 degrees.
 
 `npm test` includes a fast check that the data file loads and is unchanged.
