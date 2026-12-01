@@ -64,14 +64,22 @@ report.
   history, a time window, inverse distance spreading, then the terrain wind.
 * Keep a manual entry fallback for when there is no network. Done: typed wind
   stays, and files work offline.
-* Fetch station data directly through the KMA API Hub. Needs a key, and the
-  browser may block the call (CORS), in which case a small proxy on the blog site
-  is needed. Not started.
+* Fetch station data directly through the KMA API Hub. Done on the blog: the
+  browser cannot call the API Hub (no CORS), so a small relay on the blog site
+  (`app/api/kma/route.ts` in the website repo) fetches all AWS minute winds and
+  the station list for a chosen time, with the key kept on the server. The map
+  position is never sent. Run locally, the page has no relay and uses files.
+* Show station height and let the user leave a station out. Done, after the
+  first real data showed a hilltop station (Namsan, 267 m) bending the whole map.
 * Stability from measured sunlight or cloud at the nearest synoptic station.
 
 **Check.** Station values in the page match KMA's own records for a past date.
-Needs one real downloaded file, not done yet. The reading and averaging are tested
-on synthetic files built like KMA downloads.
+Passed for central Seoul, 30 Nov 2022 09:00 KST: the page's 10 minute wind at
+station 108 is 283.5° at 4.07 m/s, KMA's own 10 minute value in the same file is
+280.1° at 4.1 m/s, and the synoptic hourly report is 270° at 4.1 m/s. The real API
+output is kept unchanged in `test/fixtures/kma/` and checked in the tests.
+Still to do: compare the interpolated wind between stations with a station left
+out, which says how far the spreading can be trusted.
 
 ## 4. Time
 

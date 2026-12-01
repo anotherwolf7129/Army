@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Address of a relay that fetches KMA station winds (see the blog site). Empty: no fetch button. -->
+<meta name="kma-relay" content="">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Source Tracking Simulator</title>
 <style>
@@ -274,9 +276,11 @@
       <label class="row"><span>Average over <small>minutes up to that time</small></span>
         <select id="wxWindow"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option></select></label>
       <label class="check"><input id="useStations" type="checkbox" checked disabled> Use station winds across the map</label>
-      <div class="buttons"><button id="clearWx">Remove station winds</button></div>
+      <div class="buttons"><button id="fetchKma" hidden>Fetch winds from KMA</button><button id="clearWx">Remove station winds</button></div>
+      <p class="hint" id="fetchKmaHint" hidden>Fetches every KMA automatic weather station's wind for the time above (KST) through this site's server. The map position is not sent. Source: Korea Meteorological Administration.</p>
       <p class="hint" id="wxStatus">No station winds loaded.</p>
-      <div class="tablewrap"><table class="wxlist" id="wxList" hidden><thead><tr><th>Station</th><th>From map centre</th><th>Wind from</th><th>Speed</th></tr></thead><tbody></tbody></table></div>
+      <div class="tablewrap"><table class="wxlist" id="wxList" hidden><thead><tr><th>Use</th><th>Station</th><th>From centre</th><th>Height</th><th>Wind from</th><th>Speed</th></tr></thead><tbody></tbody></table></div>
+      <p class="hint" id="wxListHint" hidden>Untick a station that does not speak for the map, such as one on a hilltop or in a sheltered spot.</p>
     </section>
 
     <section class="panel">
@@ -760,6 +764,13 @@
         errors.push(err.message);
       }
     }
+    useStationTables(tables, [...files].map((f) => f.name), errors, true);
+  }
+
+  // Put parsed tables into use. `jumpToLatest` moves the report time to the
+  // last observation, which suits files but not a fetch for a chosen time.
+  function useStationTables(tables, names, errors, jumpToLatest) {
+    const el = $('wxStatus');
     if (!tables.length) {
       el.classList.add('warn');
       el.textContent = errors.join(' ') + (state.wx ? ' Still using the station winds loaded before.' : '');
@@ -767,16 +778,49 @@
     }
     const data = Stations.combine(tables);
     data.notes.push(...errors);
-    data.files = [...files].map((f) => f.name);
-    // Start at the latest observation in the files.
-    let latest = -Infinity;
-    for (const o of data.observations) if (Number.isFinite(o.time) && o.time > latest) latest = o.time;
-    if (Number.isFinite(latest)) $('wxTime').value = Stations.formatTime(latest).replace(' ', 'T');
+    data.files = names;
+    if (jumpToLatest) {
+      let latest = -Infinity;
+      for (const o of data.observations) if (Number.isFinite(o.time) && o.time > latest) latest = o.time;
+      if (Number.isFinite(latest)) $('wxTime').value = Stations.formatTime(latest).replace(' ', 'T');
+    }
     state.wx = { data };
     $('useStations').checked = true;
     refreshStations();
     if (testing()) regenerate();
     else schedule();
+  }
+
+  const KMA_RELAY = (document.querySelector('meta[name=kma-relay]') || {}).content || '';
+
+  // Current time in Korea as the datetime-local text, a few minutes back so
+  // the stations have reported.
+  function kstNowInput(backMinutes) {
+    const d = new Date(Date.now() + (9 * 60 - backMinutes) * 60000);
+    return d.toISOString().slice(0, 16);
+  }
+
+  async function fetchKma() {
+    const el = $('wxStatus');
+    const btn = $('fetchKma');
+    if (!$('wxTime').value) $('wxTime').value = kstNowInput(2);
+    const tm = $('wxTime').value.replace(/[-T:]/g, '');
+    const win = Number($('wxWindow').value) || 10;
+    el.classList.remove('warn');
+    el.textContent = `Fetching KMA station winds for ${$('wxTime').value.replace('T', ' ')} KST…`;
+    btn.disabled = true;
+    try {
+      const r = await fetch(`${KMA_RELAY}?tm=${tm}&window=${win}`);
+      const j = await r.json().catch(() => ({ error: `The relay answered ${r.status}.` }));
+      if (!r.ok || j.error) throw new Error(j.error || `The relay answered ${r.status}.`);
+      const tables = [Stations.parseTable(j.observations, 'KMA observations'), Stations.parseTable(j.stations, 'KMA station list')];
+      useStationTables(tables, [`KMA automatic weather stations, ${Stations.formatTime(Stations.parseTime(j.tm1))} to ${Stations.formatTime(Stations.parseTime(j.tm2))} KST`], [], false);
+    } catch (err) {
+      el.classList.add('warn');
+      el.textContent = `Could not fetch KMA winds. ${err.message}` + (state.wx ? ' Still using the station winds loaded before.' : '');
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   // Work out each station's wind for the chosen time and where it sits on the map.
@@ -804,12 +848,22 @@
       msgs.push('Set the map centre so the stations can be placed.');
     } else {
       const c = DOMAIN / 2;
+      wx.excluded = wx.excluded || new Set();
       for (const st of stations) {
         const p = state.frame.toLocal(st.lat, st.lon);
         st.x = p.x;
         st.y = p.y;
         st.dist = Math.hypot(p.x - c, p.y - c);
-        if (st.dist <= STATION_RANGE) wx.used.push(st);
+        if (st.dist <= STATION_RANGE && !wx.excluded.has(st.id)) wx.used.push(st);
+      }
+      if (wx.excluded.size) msgs.push(`Left out by you: ${[...wx.excluded].join(', ')}.`);
+      // Stations well above the others often see a different wind.
+      const near = stations.filter((u) => u.dist <= STATION_RANGE && Number.isFinite(u.elev));
+      if (near.length >= 3) {
+        const hs = near.map((u) => u.elev).sort((a, b) => a - b);
+        const mid = hs[hs.length >> 1];
+        const high = wx.used.filter((u) => Number.isFinite(u.elev) && u.elev - mid > 150);
+        if (high.length) msgs.push(`${high.map((u) => u.id).join(', ')} ${high.length === 1 ? 'stands' : 'stand'} more than 150 m above the other stations and may see a different wind. Consider leaving ${high.length === 1 ? 'it' : 'them'} out.`);
       }
       if (stations.length && !wx.used.length) msgs.push(`None of the stations is within ${STATION_RANGE / 1000} km of the map centre.`);
       else if (wx.used.length) {
@@ -823,7 +877,7 @@
     if (!stations.length && wx.data.observations.length) msgs.push(Number.isFinite(time) ? `No observations in the ${win} minutes up to ${Stations.formatTime(time)}.` : 'No observations found.');
     msgs.push(...wx.data.notes);
     const warn = !stationsActive() && $('useStations').checked;
-    el.classList.toggle('warn', warn || msgs.some((t) => /over 10 km|swung|No position|No observations|None of/.test(t)));
+    el.classList.toggle('warn', warn || msgs.some((t) => /over 10 km|swung|No position|No observations|None of|more than 150 m/.test(t)));
     el.textContent = msgs.join(' ');
     // Station table, nearest first.
     const tb = list.querySelector('tbody');
@@ -831,8 +885,24 @@
     const rows = [...stations].sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0)).slice(0, 12);
     for (const st of rows) {
       const tr = document.createElement('tr');
-      if (st.dist > STATION_RANGE) tr.className = 'far';
-      const cells = [st.name ? `${st.id} ${st.name}` : st.id, Number.isFinite(st.dist) ? (st.dist / 1000).toFixed(1) + ' km' : '–', Math.round(st.windFrom) + '°', st.windSpeed.toFixed(1) + ' m/s'];
+      if (st.dist > STATION_RANGE || (wx.excluded && wx.excluded.has(st.id))) tr.className = 'far';
+      const use = document.createElement('td');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !(wx.excluded && wx.excluded.has(st.id));
+      box.disabled = !(st.dist <= STATION_RANGE);
+      box.setAttribute('aria-label', `Use station ${st.id}`);
+      box.addEventListener('change', () => {
+        wx.excluded = wx.excluded || new Set();
+        if (box.checked) wx.excluded.delete(st.id);
+        else wx.excluded.add(st.id);
+        refreshStations();
+        if (testing()) regenerate();
+        else schedule();
+      });
+      use.appendChild(box);
+      tr.appendChild(use);
+      const cells = [st.name ? `${st.id} ${st.name}` : st.id, Number.isFinite(st.dist) ? (st.dist / 1000).toFixed(1) + ' km' : '–', Number.isFinite(st.elev) ? Math.round(st.elev) + ' m' : '–', Math.round(st.windFrom) + '°', st.windSpeed.toFixed(1) + ' m/s'];
       for (const c of cells) {
         const td = document.createElement('td');
         td.textContent = c;
@@ -841,6 +911,7 @@
       tb.appendChild(tr);
     }
     list.hidden = !rows.length;
+    $('wxListHint').hidden = !rows.length;
     wx.key = `${wx.data.files.join('+')}|${time}|${win}|${wx.used.map((u) => u.id).join(',')}`;
     updateWindInputs();
   }
@@ -1602,6 +1673,11 @@
       if (testing()) regenerate();
       else schedule();
     });
+  }
+  if (KMA_RELAY) {
+    $('fetchKma').hidden = false;
+    $('fetchKmaHint').hidden = false;
+    $('fetchKma').addEventListener('click', fetchKma);
   }
   $('clearWx').addEventListener('click', () => {
     state.wx = null;
