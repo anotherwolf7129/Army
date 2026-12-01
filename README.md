@@ -10,8 +10,9 @@ The goal is a practical decision support tool that runs on real terrain and real
 weather. It is not there yet. See [ROADMAP.md](ROADMAP.md) for the steps and the
 validation it must pass first.
 
-> **Prototype, not yet validated.** Today it assumes flat ground, one steady wind
-> and one continuous release. Against one real tracer trial it did well in
+> **Prototype, not yet validated.** Today it assumes a steady wind (typed, or
+> spread from weather station files), simplified terrain flow and one continuous
+> release. Against one real tracer trial it did well in
 > steady wind and failed in light wind under 2 m/s (see
 > [validation](validation/README.md)). Do not base real decisions on it. Real
 > incidents follow unit doctrine and approved systems.
@@ -61,7 +62,7 @@ The blog at anotherwolf7129/website serves its own copy of the simulator at
 `/projects/source-tracking/play`. It does not update by itself.
 
 * Whenever a simulator file (`index.html`, `plume-core.js`, `terrain.js`,
-  `wind.js`) changes on `main`, the **blog sync reminder** workflow opens an issue
+  `wind.js`, `stations.js`) changes on `main`, the **blog sync reminder** workflow opens an issue
   labelled `blog-sync`, or adds a comment to the one already open, listing the
   changes.
 * To update the blog, run this from a clone of this repo next to a clone of the
@@ -132,6 +133,35 @@ or the Korea 2000 grids, are refused with a message. Convert them first with
 GDAL, for example `gdalwarp -t_srs EPSG:4326 in.tif out.tif`. Use public data
 only (see Ground rules).
 
+**Weather stations.** Under Weather, **Load station wind files** reads wind
+observations from several stations and spreads them over the map, so the wind
+can differ from one side of the map to the other. With elevation loaded the
+station winds are then bent around the terrain. Set the map centre first, since
+stations are placed by latitude and longitude.
+
+* Load one file with station, time, wind direction and wind speed, plus a station
+  list with latitude and longitude if the observations lack them. Both can be
+  chosen at once. Column names may be Korean or English (지점, 일시, 풍향, 풍속,
+  위도, 경도, or stn, time, wd, ws, lat, lon), and files may be UTF-8 or EUC-KR,
+  the encoding of KMA data portal downloads. Gust columns are ignored.
+* Set **Time of the reports**. Each station's wind is the vector average over the
+  chosen minutes up to that time. Times are compared as written, so use the same
+  clock as the files (KST for KMA).
+* Stations within 30 km of the map centre are used, the nearer ones counting more
+  (inverse distance squared). The table lists each station's distance and wind.
+  The page warns when the nearest station is over 10 km away or when a station's
+  wind swung around during the averaging time.
+* A KMA station number can be reused after a station moves. A station list with
+  start and end dates (시작일, 종료일) is read so the position valid at the report
+  time is used.
+* While station winds are on, the wind boxes show the wind at the map centre and
+  cannot be edited. Untick **Use station winds** to type one again.
+
+Where to get the data. KMA automatic weather station (AWS) and synoptic (ASOS)
+observations, and the station list with positions, are published on the KMA data
+portal (data.kma.go.kr) as CSV downloads and through the KMA API Hub
+(apihub.kma.go.kr) with a free key. Use public data only (see Ground rules).
+
 **Advanced settings** holds air stability, city or open ground, how much to trust
 the wind report, the mixing depth for the terrain wind, the assumed release height
 and the alarm level.
@@ -142,12 +172,14 @@ and the alarm level.
 | --- | --- |
 | `index.html` | The page. Canvas map, controls and report table |
 | `terrain.js` | Elevation reader (GeoTIFF, ASCII grid), local map frame, shaded relief |
-| `wind.js` | Terrain wind (mass-consistent layer), streamlines, plumes that follow them |
+| `wind.js` | Terrain wind (mass-consistent layer), streamlines, plumes that follow them. Starts from one typed wind or from station winds |
+| `stations.js` | Reads weather station files (KMA AWS or any table with station, time, wind, position), averages them for the report time and spreads them over the map |
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
 | `test/plume-core.test.js` | Tests, including calibration and hint checks |
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
 | `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
+| `test/stations.test.js` | Station file reading (EUC-KR, Korean headers, relocation history), averaging, interpolation, and the wind solver with a varying starting wind |
 | `test/validation.test.js` | Fast checks on the field data file and its helpers |
 | `validation/sagebrush.mjs` | Scores the model and the estimate against Project Sagebrush Phase 1 (`npm run validate`) |
 | `validation/data/psb1.txt` | Compact copy of the NOAA tracer and weather data used |
@@ -295,6 +327,10 @@ hazard level.
 | Mass conservation | Net flux of each cell | 2026‑11‑30 | Below 10⁻⁵ of one face's flux |
 | Terrain wind behaviour | Hill and valley tests | 2026‑11‑30 | Shallow layer goes round a hill and turns along a valley, deep layer goes over |
 | Terrain wind against measured wind | | | Not done. Needs field data |
+| Station file reading | Synthetic EUC-KR files with KMA style Korean headers, a missing value and a relocated station | 2026‑12‑01 | Unit tests |
+| Station wind field | One uniform station field against the typed wind, with terrain and with wind offsets | 2026‑12‑01 | Identical to 10⁻⁹ |
+| Varying station field | Converging winds on flat ground | 2026‑12‑01 | Mass conserved, air leaves north and south |
+| Station winds against real KMA files | | | Not done. Needs a real downloaded file |
 
 ## Limits
 
@@ -302,8 +338,10 @@ hazard level.
   round hills and along valleys, but not slope winds at night, flow separation
   behind ridges, or wind that changes with height. It has not been compared with
   measured wind.
-* One wind report drives the whole field. Several stations would do much better
-  (ROADMAP.md, step 3).
+* Station winds are spread by inverse distance, which knows nothing about
+  terrain between stations. With elevation loaded the field is then adjusted to
+  the terrain, but a station in a valley still speaks for the ridge beside it.
+* Station winds are measured near 10 m. The plume model uses that wind as is.
 * Steady state. No puffs, no wind shifts, no travel time.
 * With terrain on, an update takes about a second, because every possible source
   traces its own streamline. Moving the work off the page's main thread is on the

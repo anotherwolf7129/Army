@@ -105,6 +105,9 @@
   .filepick input { font: inherit; font-size: 13px; max-width: 100%; }
   .hint.warn { color: var(--critical); }
   .guide.bad { border-color: var(--critical); }
+  table.wxlist { font-size: 12px; margin-top: 6px; }
+  table.wxlist td, table.wxlist th { padding: 3px 6px 3px 0; }
+  table.wxlist tr.far td { color: var(--text-secondary); }
   .status.warn { color: var(--critical); }
   tr.misfit td { color: var(--critical); }
   .lightwind {
@@ -155,7 +158,7 @@
   <h1>Source Tracking Simulator</h1>
   <p>Estimates where a chemical release came from, using detector reports and the weather.</p>
 </header>
-<div class="banner"><b>Prototype, not yet validated.</b> One steady wind, one continuous release, simplified terrain flow. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
+<div class="banner"><b>Prototype, not yet validated.</b> Steady wind (typed or from stations), one continuous release, simplified terrain flow. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
 
 <main>
   <div>
@@ -263,7 +266,17 @@
           <option value="nightClear">Night, clear</option>
         </select></label>
       <p class="hint warn" id="windWarn" hidden>Under 2 m/s. Light wind wanders, and the estimate is not reliable (see the warning above the map). Speeds under 1 m/s are treated as 1.</p>
-      <p class="hint">Use the weather at the time of the reports. One wind for the whole map for now.</p>
+      <p class="hint" id="windSource">Use the weather at the time of the reports, or load station winds below.</p>
+      <h3>Weather stations</h3>
+      <label class="filepick"><span>Load station wind files <small>Observations with station, time, wind direction and wind speed, plus a station list with latitude and longitude if the observations lack them. CSV or text, Korean or English headers, as downloaded from the KMA data portal.</small></span>
+        <input id="wxFile" type="file" accept=".csv,.txt,.tsv,.dat" multiple></label>
+      <label class="row"><span>Time of the reports <small>same clock as the files (KST for KMA)</small></span><input id="wxTime" type="datetime-local" step="60"></label>
+      <label class="row"><span>Average over <small>minutes up to that time</small></span>
+        <select id="wxWindow"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option></select></label>
+      <label class="check"><input id="useStations" type="checkbox" checked disabled> Use station winds across the map</label>
+      <div class="buttons"><button id="clearWx">Remove station winds</button></div>
+      <p class="hint" id="wxStatus">No station winds loaded.</p>
+      <div class="tablewrap"><table class="wxlist" id="wxList" hidden><thead><tr><th>Station</th><th>From map centre</th><th>Wind from</th><th>Speed</th></tr></thead><tbody></tbody></table></div>
     </section>
 
     <section class="panel">
@@ -338,6 +351,7 @@
 <script src="plume-core.js"></script>
 <script src="terrain.js"></script>
 <script src="wind.js"></script>
+<script src="stations.js"></script>
 <script>
 (function () {
   'use strict';
@@ -398,6 +412,12 @@
     $('stability').disabled = $('autoStab').checked;
     $('stabHint').textContent = s.assumed ? 'night, wind under 2 m/s: assumed F' : 'table suggests ' + s.cls;
     $('stabHint').parentElement.classList.toggle('warn', s.assumed);
+  }
+
+  // Station winds are in use when they are loaded, ticked, placed on a real
+  // map and at least one is close enough to count.
+  function stationsActive() {
+    return !!(state.wx && state.wx.used && state.wx.used.length && $('useStations').checked && state.frame);
   }
 
   function met() {
@@ -540,6 +560,7 @@
     refreshRelief();
     updatePositionInputs();
     updateDemStatus();
+    if (state.wx) refreshStations();
   }
 
   function refreshRelief() {
@@ -634,6 +655,11 @@
   // be mistaken for a real place. Reports are worked out from a hidden source
   // with the terrain wind, then entered as if an operator had typed them.
   function loadExample() {
+    // The example uses its own typed wind, so station winds are put away first.
+    state.wx = null;
+    state.typedWind = null;
+    $('wxFile').value = '';
+    refreshStations();
     document.querySelector('input[name=mode][value=incident]').checked = true;
     document.querySelector('input[name=kind][value=binary]').checked = true;
     $('mapSize').value = '8000';
@@ -702,15 +728,148 @@
   }
   function currentTransport() {
     const m = met();
-    if (!terrainActive()) return P.flatTransport(m);
+    const terrain = terrainActive();
+    const stations = stationsActive();
+    if (!terrain && !stations) return P.flatTransport(m);
     const f = state.frame;
     const depth = mixDepth(m);
-    const key = [state.dem.name, f.centerLat, f.centerLon, DOMAIN, m.windFrom, m.windSpeed, m.stability, m.terrain, m.releaseHeight, depth].join('|');
+    const key = [terrain ? state.dem.name : 'flat', stations ? state.wx.key : 'one wind', f.centerLat, f.centerLon, DOMAIN, m.windFrom, m.windSpeed, m.stability, m.terrain, m.releaseHeight, depth].join('|');
     if (transportCache.key !== key) {
-      const g = T.gridElevation(state.dem, f, WIND_N);
-      transportCache = { key, transport: Wind.terrainTransport(m, g, { depth }) };
+      const g = terrain ? T.gridElevation(state.dem, f, WIND_N) : { n: WIND_N, cell: DOMAIN / WIND_N };
+      const base = stations ? Stations.interpolate(state.wx.used, WIND_N, DOMAIN / WIND_N) : undefined;
+      transportCache = { key, transport: Wind.terrainTransport(m, g, { depth, base }) };
     }
     return transportCache.transport;
+  }
+
+  // ---- station winds ----------------------------------------------------------
+
+  // Stations further than this from the map centre are listed but not used.
+  const STATION_RANGE = 30000;
+
+  async function loadStationFiles(files) {
+    const el = $('wxStatus');
+    el.classList.remove('warn');
+    el.textContent = 'Reading station files…';
+    const tables = [];
+    const errors = [];
+    for (const file of files) {
+      try {
+        tables.push(Stations.parseTable(Stations.decodeText(await file.arrayBuffer()), file.name));
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+    if (!tables.length) {
+      el.classList.add('warn');
+      el.textContent = errors.join(' ') + (state.wx ? ' Still using the station winds loaded before.' : '');
+      return;
+    }
+    const data = Stations.combine(tables);
+    data.notes.push(...errors);
+    data.files = [...files].map((f) => f.name);
+    // Start at the latest observation in the files.
+    let latest = -Infinity;
+    for (const o of data.observations) if (Number.isFinite(o.time) && o.time > latest) latest = o.time;
+    if (Number.isFinite(latest)) $('wxTime').value = Stations.formatTime(latest).replace(' ', 'T');
+    state.wx = { data };
+    $('useStations').checked = true;
+    refreshStations();
+    if (testing()) regenerate();
+    else schedule();
+  }
+
+  // Work out each station's wind for the chosen time and where it sits on the map.
+  function refreshStations() {
+    const wx = state.wx;
+    const el = $('wxStatus');
+    const list = $('wxList');
+    el.classList.remove('warn');
+    $('useStations').disabled = !wx;
+    if (!wx) {
+      el.textContent = 'No station winds loaded.';
+      list.hidden = true;
+      updateWindInputs();
+      return;
+    }
+    const time = Stations.parseTime(($('wxTime').value || '').replace('T', ' '));
+    const win = Number($('wxWindow').value) || 10;
+    const { stations, missing } = Stations.stationWinds(wx.data, { time, window: win });
+    const msgs = [`${wx.data.files.join(', ')}.`];
+    if (!wx.data.observations.length) msgs.push('These files hold no wind observations. Load an observation file too.');
+    if (missing.length) msgs.push(`No position for station${missing.length === 1 ? '' : 's'} ${missing.join(', ')}. Load a station list with latitude and longitude.`);
+    wx.used = [];
+    wx.all = stations;
+    if (!state.frame) {
+      msgs.push('Set the map centre so the stations can be placed.');
+    } else {
+      const c = DOMAIN / 2;
+      for (const st of stations) {
+        const p = state.frame.toLocal(st.lat, st.lon);
+        st.x = p.x;
+        st.y = p.y;
+        st.dist = Math.hypot(p.x - c, p.y - c);
+        if (st.dist <= STATION_RANGE) wx.used.push(st);
+      }
+      if (stations.length && !wx.used.length) msgs.push(`None of the stations is within ${STATION_RANGE / 1000} km of the map centre.`);
+      else if (wx.used.length) {
+        const nearest = Math.min(...wx.used.map((u) => u.dist));
+        msgs.push(`Using ${wx.used.length} station${wx.used.length === 1 ? '' : 's'}, the nearest ${(nearest / 1000).toFixed(1)} km from the map centre.`);
+        if (nearest > 10000) msgs.push('The nearest is over 10 km away, so the wind on the map is a guess.');
+        const unsteady = wx.used.filter((u) => u.steadiness < 0.7 && u.count > 1);
+        if (unsteady.length) msgs.push(`The wind swung around at ${unsteady.map((u) => u.id).join(', ')} during the averaging time.`);
+      }
+    }
+    if (!stations.length && wx.data.observations.length) msgs.push(Number.isFinite(time) ? `No observations in the ${win} minutes up to ${Stations.formatTime(time)}.` : 'No observations found.');
+    msgs.push(...wx.data.notes);
+    const warn = !stationsActive() && $('useStations').checked;
+    el.classList.toggle('warn', warn || msgs.some((t) => /over 10 km|swung|No position|No observations|None of/.test(t)));
+    el.textContent = msgs.join(' ');
+    // Station table, nearest first.
+    const tb = list.querySelector('tbody');
+    tb.innerHTML = '';
+    const rows = [...stations].sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0)).slice(0, 12);
+    for (const st of rows) {
+      const tr = document.createElement('tr');
+      if (st.dist > STATION_RANGE) tr.className = 'far';
+      const cells = [st.name ? `${st.id} ${st.name}` : st.id, Number.isFinite(st.dist) ? (st.dist / 1000).toFixed(1) + ' km' : '–', Math.round(st.windFrom) + '°', st.windSpeed.toFixed(1) + ' m/s'];
+      for (const c of cells) {
+        const td = document.createElement('td');
+        td.textContent = c;
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+    list.hidden = !rows.length;
+    wx.key = `${wx.data.files.join('+')}|${time}|${win}|${wx.used.map((u) => u.id).join(',')}`;
+    updateWindInputs();
+  }
+
+  // With station winds on, the typed wind shows the wind at the map centre
+  // and cannot be edited, so stability and the warnings follow the stations.
+  function updateWindInputs() {
+    const on = stationsActive();
+    $('windFrom').disabled = on;
+    $('windSpeed').disabled = on;
+    // Keep the typed wind so it comes back when station winds are turned off.
+    if (on && !state.typedWind) state.typedWind = { from: $('windFrom').value, speed: $('windSpeed').value };
+    if (!on && state.typedWind) {
+      $('windFrom').value = state.typedWind.from;
+      $('windSpeed').value = state.typedWind.speed;
+      state.typedWind = null;
+      syncStability();
+      updateWindWords();
+    }
+    if (on) {
+      const c = Stations.windAtPoint(state.wx.used, DOMAIN / 2, DOMAIN / 2);
+      $('windFrom').value = Math.round(c.windFrom);
+      $('windSpeed').value = c.windSpeed.toFixed(1);
+      syncStability();
+      updateWindWords();
+    }
+    $('windSource').textContent = on
+      ? 'Wind at the map centre from the stations. The wind on the map varies between them. Untick Use station winds to type one.'
+      : 'Use the weather at the time of the reports, or load station winds below.';
   }
   function updateTerrainNote() {
     const m = met();
@@ -720,7 +879,7 @@
       : 'metres. Clear the box to set it from air stability';
     const covered = state.relief && state.relief.grid.missing < state.relief.grid.n * state.relief.grid.n;
     $('terrainWind').disabled = !covered;
-    $('showWind').disabled = !terrainActive();
+    $('showWind').disabled = !(terrainActive() || stationsActive());
     $('terrainNote').textContent = terrainActive()
       ? `The wind bends around the terrain in a layer ${mixDepth(m)} m deep above the lowest ground, and plumes follow it. Shallow layers (clear nights) send air around hills and along valleys, deep ones (sunny days) over them. Simplified and not yet validated against measured wind.`
       : state.relief && !covered
@@ -888,6 +1047,29 @@
     ctx.fillStyle = css('--text-secondary');
     ctx.fillText('wind ' + m.windSpeed + ' m/s', cx, cy + 37 * dpr);
     ctx.fillText('N', cx, cy - 30 * dpr);
+    ctx.restore();
+  }
+
+  // Weather stations on the map: a small square with the station number.
+  function drawStations(W, dpr) {
+    ctx.save();
+    ctx.font = `600 ${10 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    for (const st of state.wx.used) {
+      if (st.x < 0 || st.y < 0 || st.x > DOMAIN || st.y > DOMAIN) continue;
+      const [px, py] = toPx(st.x, st.y, W);
+      const r = 4 * dpr;
+      ctx.fillStyle = css('--surface-1');
+      ctx.strokeStyle = css('--text-primary');
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+      ctx.strokeRect(px - r, py - r, 2 * r, 2 * r);
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = css('--surface-1');
+      ctx.strokeText(st.id, px + r + 3 * dpr, py + 3 * dpr);
+      ctx.fillStyle = css('--text-primary');
+      ctx.fillText(st.id, px + r + 3 * dpr, py + 3 * dpr);
+    }
     ctx.restore();
   }
 
@@ -1116,7 +1298,8 @@
       });
     }
 
-    if (terrainActive() && $('showWind').checked) drawWindField(W, dpr);
+    if ((terrainActive() || stationsActive()) && $('showWind').checked) drawWindField(W, dpr);
+    if (stationsActive()) drawStations(W, dpr);
     drawWindArrow(W, dpr, m);
 
     // Empty map: say what to do.
@@ -1148,7 +1331,7 @@
       const ne = state.frame.toLatLon(DOMAIN, DOMAIN);
       const sw = state.frame.toLatLon(0, 0);
       ctx.textAlign = 'right';
-      ctx.fillText(T.formatLatLon(ne.lat, ne.lon, 4), W - 6 * dpr, 14 * dpr + 92 * dpr);
+      ctx.fillText(T.formatLatLon(ne.lat, ne.lon, 4), W - 6 * dpr, 112 * dpr);
       ctx.textAlign = 'left';
       ctx.fillText(T.formatLatLon(sw.lat, sw.lon, 4), 6 * dpr, W - 16 * dpr);
     }
@@ -1408,6 +1591,24 @@
     $('centerLon').value = '';
     setFrame(null);
     schedule();
+  });
+  $('wxFile').addEventListener('change', () => {
+    const files = $('wxFile').files;
+    if (files.length) loadStationFiles(files);
+  });
+  for (const id of ['wxTime', 'wxWindow', 'useStations']) {
+    $(id).addEventListener('change', () => {
+      refreshStations();
+      if (testing()) regenerate();
+      else schedule();
+    });
+  }
+  $('clearWx').addEventListener('click', () => {
+    state.wx = null;
+    $('wxFile').value = '';
+    refreshStations();
+    if (testing()) regenerate();
+    else schedule();
   });
   $('demFile').addEventListener('change', () => {
     const f = $('demFile').files[0];

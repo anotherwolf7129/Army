@@ -6,7 +6,8 @@ below ends with a check. Nothing is called practical until it passes step 5.
 
 ## Where it stands
 
-* Steady Gaussian plume on flat ground, one wind for the whole map.
+* Steady Gaussian plume, driven by one typed wind or by winds from several
+  weather stations spread over the map (step 3, started).
 * Real map location, latitude and longitude entry, and elevation loading with
   shaded relief (step 1).
 * A terrain-following wind and plumes that follow it (step 2, simplified).
@@ -50,17 +51,27 @@ over two synthetic terrains (93 of 96 runs). Still to do: compare the wind with
 measured wind over real terrain, which needs field data, and consider a second
 layer or slope winds for calm nights.
 
-## 3. Real weather
+## 3. Real weather (started)
 
-Start the wind field from real observations instead of one typed wind. Korea's
-weather agency publishes automatic weather station data, including wind, through
-a free API on data.go.kr. Several nearby stations give the wind field far more to
-work with than one report.
+Start the wind field from real observations instead of one typed wind. The Korea
+Meteorological Administration publishes automatic weather station (AWS) and
+synoptic (ASOS) data, including wind, on its data portal and through the KMA API
+Hub. Several nearby stations give the wind field far more to work with than one
+report.
 
-* Fetch or import station data for the time of the reports.
-* Keep a manual entry fallback for when there is no network.
+* Load station files and use several stations across the map. Done: CSV or text
+  in UTF-8 or EUC-KR, Korean or English headers, a station list with relocation
+  history, a time window, inverse distance spreading, then the terrain wind.
+* Keep a manual entry fallback for when there is no network. Done: typed wind
+  stays, and files work offline.
+* Fetch station data directly through the KMA API Hub. Needs a key, and the
+  browser may block the call (CORS), in which case a small proxy on the blog site
+  is needed. Not started.
+* Stability from measured sunlight or cloud at the nearest synoptic station.
 
-**Check.** Station values in the page match the source data for a past date.
+**Check.** Station values in the page match KMA's own records for a past date.
+Needs one real downloaded file, not done yet. The reading and averaging are tested
+on synthetic files built like KMA downloads.
 
 ## 4. Time
 
