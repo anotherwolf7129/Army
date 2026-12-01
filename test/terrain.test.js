@@ -131,3 +131,46 @@ test('synthetic example terrain is centred, sized and shaped as described', () =
   close(T.sample(dem, valley.lat, valley.lon), 120, 1, 'valley floor');
   close(T.sample(dem, ridge.lat, ridge.lon), 570, 2, 'ridge top');
 });
+
+test('downsample, pack and unpack keep positions and heights', () => {
+  // A 6 x 6 plane rising 10 m per cell eastwards, 1/3600 degree cells.
+  const d = 1 / 3600;
+  const w = 6;
+  const data = new Float32Array(w * w);
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) data[j * w + i] = 100 + 10 * i;
+  const dem = T.finish({ width: w, height: w, data, nodata: null, lon0: 127 + d / 2, lat0: 38 - d / 2, dLon: d, dLat: d, notes: [] });
+  const small = T.downsample(dem, 3);
+  assert.equal(small.width, 2);
+  assert.ok(Math.abs(small.data[0] - 110) < 1e-6 && Math.abs(small.data[1] - 140) < 1e-6);
+  const { meta, data: packed } = T.packGrid(small);
+  const back = T.unpackGrid(meta, packed);
+  // Same height at the same place, from the full and the reduced grid.
+  const lat = 38 - 2.5 * d;
+  const lon = 127 + 1.5 * d;
+  assert.ok(Math.abs(T.sample(dem, lat, lon) - T.sample(back, lat, lon)) < 1);
+  assert.deepEqual([back.bounds.west, back.bounds.north].map((v) => +v.toFixed(9)), [127, 38]);
+});
+
+test('tiles covering a map and their Copernicus names', () => {
+  const f = T.makeFrame(37.9995, 126.9995, 4000);
+  assert.deepEqual(T.tilesCovering(f), [{ lat: 37, lon: 126 }, { lat: 37, lon: 127 }, { lat: 38, lon: 126 }, { lat: 38, lon: 127 }]);
+  assert.equal(T.copernicusName(37, 126), 'Copernicus_DSM_COG_10_N37_00_E126_00_DEM');
+  assert.equal(T.copernicusName(-3, -60), 'Copernicus_DSM_COG_10_S03_00_W060_00_DEM');
+});
+
+test('merged neighbouring tiles read the same as each tile alone', () => {
+  const make = (south, west, f) => {
+    const n = 30;
+    const d = 1 / n;
+    const data = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) data[j * n + i] = f(south + 1 - (j + 0.5) * d, west + (i + 0.5) * d);
+    return T.finish({ width: n, height: n, data, nodata: null, lon0: west + d / 2, lat0: south + 1 - d / 2, dLon: d, dLat: d, notes: [] });
+  };
+  const f = (lat, lon) => 50 * lat + 20 * lon;
+  const a = make(37, 126, f);
+  const b = make(37, 127, f);
+  const sea = T.seaTile(38, 126, 30);
+  const m = T.mergeElevation([a, b, sea]);
+  for (const [lat, lon] of [[37.5, 126.5], [37.5, 127.5], [37.2, 126.99]]) assert.ok(Math.abs(T.sample(m, lat, lon) - f(lat, lon)) < 1, `${lat},${lon}`);
+  assert.equal(T.sample(m, 38.5, 126.5), 0);
+});

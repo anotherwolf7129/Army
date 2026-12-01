@@ -25,6 +25,8 @@ Korea. It is a surface model, so it includes buildings and trees.
 
 * Load a small elevation tile for a chosen area into the page, offline. Done,
   GeoTIFF and ASCII grid in latitude and longitude.
+* Load elevation automatically on the blog: Copernicus GLO-30 through a relay,
+  averaged to about 90 m, only the 1° square sent. Done.
 * Show terrain shading under the estimate. Done.
 * Positions in real coordinates instead of km from a corner. Done for latitude
   and longitude. Military grid reference (MGRS) entry is still to come.

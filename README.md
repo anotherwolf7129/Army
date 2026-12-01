@@ -133,6 +133,13 @@ With elevation loaded and **Let the wind and the plume follow the terrain** tick
 follows it (see Terrain wind below). **Show wind arrows** draws the field. Untick
 the box to compare with flat ground.
 
+**Elevation without a file.** On the blog copy of the page, **Load elevation
+automatically** fetches the Copernicus GLO-30 elevation under the map through the
+blog's relay, which reads the tile from the public Copernicus collection on AWS
+and averages it to about 90 m. Only the 1° square (about 110 km across) is sent,
+never the map position. Squares with no tile are open sea and are set to sea
+level. The setting is remembered in the browser, and loading a file turns it off.
+
 **Getting elevation data.** The page reads GeoTIFF and ESRI ASCII grid files in
 latitude and longitude (EPSG:4326), one band, uncompressed, LZW or Deflate. That
 covers the Copernicus DEM GLO-30 tiles, which are free and 30 m resolution. They

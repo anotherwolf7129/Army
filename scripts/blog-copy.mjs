@@ -65,6 +65,8 @@ for (const f of SCRIPTS) replace(`<script src="${f}"></script>`, `<script src="$
 replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="simulator-source" content="army@${commit}">`);
 // The blog site runs the KMA relay (app/api/kma/route.ts in the website repo).
 replace('<meta name="kma-relay" content="">', '<meta name="kma-relay" content="/api/kma">');
+// And the elevation relay (app/api/dem/route.ts).
+replace('<meta name="dem-relay" content="">', '<meta name="dem-relay" content="/api/dem">');
 // VWorld keys are issued for one site address, so the blog's key is never
 // kept in this repo. It is given at copy time (VWORLD_KEY), or carried over
 // from the blog's current copy so a later sync does not drop it.
