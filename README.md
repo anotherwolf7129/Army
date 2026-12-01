@@ -386,7 +386,9 @@ hazard level.
   roadmap.
 * One source, no deposition, no decay, no dense gas behaviour.
 * Briggs curves are fitted for 100 m to 10 km. Closer than 100 m the model
-  extrapolates.
+  extrapolates. The rough ground curves are the default because they matched
+  the Project Sagebrush field data; that choice has been checked at one site
+  only.
 
 ## Roadmap
 

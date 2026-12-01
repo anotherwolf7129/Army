@@ -142,6 +142,51 @@ they expose the model's own bias: near the ground and within a few kilometres,
 the Briggs curves spread this cloud too little. That bias is the next thing to
 fix. Full numbers: `results-stability.json`.
 
+## Cloud width and depth, and the ground type
+
+The field data can say how wide and how deep the cloud really was. On each arc
+where the whole cloud was caught (its centre between 20° and 70° and both ends
+below a tenth of the peak), the spread of concentration across the arc gives the
+width σy, and the total amount crossing the arc gives the product of transport
+speed and depth, u σz, since for a release at the ground the crosswind
+integrated concentration is √(2/π) Q / (u σz). Wind 2 m/s or more, 140 arcs,
+stability by EPA's SRDT method:
+
+| Distance | Width, measured ÷ open country curve | Depth, measured ÷ open country curve | Width ÷ rough ground curve | Depth ÷ rough ground curve |
+| --- | --- | --- | --- | --- |
+| 200 m | 2.2 | 1.3 | 1.1 | 0.5 |
+| 400 m | 1.8 | 1.5 | 0.9 | 0.6 |
+| 800 m | 1.8 | 3.1 | 1.0 | 1.2 |
+| 1600 m | 1.6 | 5.4 | 0.9 | 1.9 |
+| 3200 m | 1.2 | 5.0 | 0.8 | 1.2 |
+
+The clouds were wider than the open country curves allow, as Finn and colleagues
+found (2016, J. Appl. Meteor. Climatol. 55, 1305, doi:10.1175/JAMC-D-15-0283.1),
+and far deeper beyond a kilometre. The pattern holds in every test day. The open
+country curves come from Project Prairie Grass, over smooth grass and mostly
+within 800 m. Briggs's rough ground curves (fitted to St. Louis, Hanna, Briggs
+and Hosker 1982, Table 4.5) match width within about 20% and depth within a
+factor of two at every distance. The sagebrush here is far rougher than prairie
+grass, and so is most of Korea: hills, forest and towns.
+
+The page now uses the rough ground curves unless the ground is set to smooth.
+With them, wind 2 m/s or more, model error 0.7:
+
+| Reports | Stability | Peak, model ÷ measured | Median miss | 90th percentile miss | 90% area held source | Median 90% area | Rate, estimate ÷ true |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 8 readings | SRDT | 0.94 | 157 m | 679 m | 90% | 0.40 km² | 0.88 |
+| 8 alarms | SRDT | | 229 m | 679 m | 96% | 4.3 km² | 3.7 |
+| Every sampler | SRDT | | 112 m | 285 m | 92% | 0.25 km² | 0.58 |
+| 8 readings | Turner, clear sky | 0.84 | 142 m | 505 m | 91% | 0.39 km² | 0.91 |
+
+Against the open country curves with the same stability, the median miss with 8
+readings fell from 325 m to 157 m, and the 90% area went from too confident (75%)
+to about right (90%). Per test day the miss with 8 readings fell in each steady
+wind test (565 to 231, 229 to 188, 406 to 142, 229 to 80 m). Both curve sets are
+published and the choice between them was made on this data, so the next field
+site is the real test. Light wind (test 1) still fails. Full numbers:
+`results-ground.json`.
+
 ## Run it
 
 ```sh
@@ -149,6 +194,7 @@ npm run validate            # full run, several minutes
 npm run validate -- --quick # coarser grid, one draw, about 1.5 minutes
 node validation/sagebrush.mjs --stability solar --model-error 1.0 --json out.json
 node validation/sagebrush.mjs --stability srdt   # or turner, sigma, all
+node validation/sagebrush.mjs --stability srdt --ground urban   # rough ground curves, as the page now uses
 ```
 
 `npm test` includes a fast check that the data file loads and is unchanged.

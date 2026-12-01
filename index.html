@@ -313,8 +313,9 @@
         <h3>Air and ground</h3>
         <label class="row"><span>Air stability <small id="stabHint"></small></span><select id="stability"></select></label>
         <label class="check"><input id="autoStab" type="checkbox" checked> Work it out from wind and sky</label>
-        <label class="row"><span>Ground <small>cities mix the air more</small></span>
-          <select id="terrain"><option value="open">Open country</option><option value="urban">City</option></select></label>
+        <label class="row"><span>Ground <small>rough ground mixes the air more</small></span>
+          <select id="terrain"><option value="urban" selected>Rough: hills, forest, shrubs, towns</option><option value="open">Smooth: grass, fields, water</option></select></label>
+        <p class="hint">Rough uses Briggs's curves for rough ground, smooth his open country curves. Rough matched the Project Sagebrush field data far better and suits most of Korea (see the validation notes).</p>
         <label class="row"><span>Wind report accuracy <small>typical error, degrees</small></span><input id="windDirSigma" type="number" min="0" max="30" step="1" value="10"></label>
 
         <h3>Release</h3>
@@ -759,7 +760,7 @@
     $('windSpeed').value = '2.5';
     $('sky').value = 'nightClear';
     $('autoStab').checked = true;
-    $('terrain').value = 'open';
+    $('terrain').value = 'urban';
     $('mixDepth').value = '';
     $('windDirSigma').value = '10';
     $('threshold').value = '0.1';
