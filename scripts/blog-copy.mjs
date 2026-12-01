@@ -65,10 +65,20 @@ for (const f of SCRIPTS) replace(`<script src="${f}"></script>`, `<script src="$
 replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="simulator-source" content="army@${commit}">`);
 // The blog site runs the KMA relay (app/api/kma/route.ts in the website repo).
 replace('<meta name="kma-relay" content="">', '<meta name="kma-relay" content="/api/kma">');
-// VWorld keys are issued for one site address, so the blog's key is given at
-// copy time (VWORLD_KEY) and never kept in this repo.
-if (process.env.VWORLD_KEY) replace('<meta name="vworld-key" content="">', `<meta name="vworld-key" content="${process.env.VWORLD_KEY.replace(/[^A-Za-z0-9-]/g, '')}">`);
+// VWorld keys are issued for one site address, so the blog's key is never
+// kept in this repo. It is given at copy time (VWORLD_KEY), or carried over
+// from the blog's current copy so a later sync does not drop it.
+let vworldKey = process.env.VWORLD_KEY || '';
+if (!vworldKey) {
+  try {
+    const old = fs.readFileSync(path.join(out, 'play.html'), 'utf8');
+    const m = old.match(/<meta name="vworld-key" content="([^"]*)">/);
+    if (m) vworldKey = m[1];
+  } catch {}
+}
+vworldKey = vworldKey.replace(/[^A-Za-z0-9-]/g, '');
+if (vworldKey) replace('<meta name="vworld-key" content="">', `<meta name="vworld-key" content="${vworldKey}">`);
 
 fs.writeFileSync(path.join(out, 'play.html'), html);
 for (const f of SCRIPTS) fs.copyFileSync(path.join(root, f), path.join(out, f));
-console.log(`Wrote play.html and ${SCRIPTS.join(', ')} to ${out} (from army@${commit}).`);
+console.log(`Wrote play.html and ${SCRIPTS.join(', ')} to ${out} (from army@${commit}${vworldKey ? ', VWorld key kept' : ', no VWorld key'}).`);

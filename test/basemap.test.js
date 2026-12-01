@@ -64,3 +64,18 @@ test('OpenStreetMap search results are read', async () => {
   assert.deepEqual(r, [{ name: '서울특별시청', lat: 37.5663, lon: 126.9779 }]);
   assert.deepEqual(await B.searchPlaces('osm', '  '), []);
 });
+
+test('exact place names come before shops that carry the name', () => {
+  // Order as VWorld returned it for 강릉역 on 2026-12-01.
+  const r = B.rankResults(
+    [
+      { name: '강릉역 옹막, 강원 강릉시 중기2길 9 1층', lat: 37.7631, lon: 128.8992 },
+      { name: '워시프렌즈 셀프빨래방 강릉역 포남점, 강원 강릉시 강릉대로 337-5', lat: 37.7663, lon: 128.9061 },
+      { name: '강릉역, 강원특별자치도 강릉시 교동 118-5', lat: 37.7626, lon: 128.9025 },
+      { name: '강릉역, 강원특별자치도 강릉시 용지로 176', lat: 37.76399, lon: 128.89997 },
+      { name: '강릉역, 강원특별자치도 강릉시 용지로 176', lat: 37.76399, lon: 128.89997 },
+    ],
+    '강릉역',
+  );
+  assert.deepEqual(r.map((x) => x.name.split(',')[0]), ['강릉역', '강릉역', '강릉역 옹막', '워시프렌즈 셀프빨래방 강릉역 포남점']);
+});
