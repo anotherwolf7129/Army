@@ -1212,7 +1212,10 @@
     try {
       view = Basemap.tilesFor(p, state.frame, cssSize, { pixelRatio: Math.min(2, window.devicePixelRatio || 1), key: VWORLD_KEY });
     } catch (err) {
+      // Never hide the map silently: say what went wrong.
       view = { tiles: [] };
+      $('placeNote').classList.add('warn');
+      $('placeNote').textContent = `The background map could not be drawn. ${err.message}`;
     }
     if (!view.tiles.length) {
       box.hidden = true;
@@ -1413,7 +1416,8 @@
     // Shaded relief: shadows darken, sunlit slopes lighten.
     if (state.relief) {
       drawField(state.relief.shade, SHADE_N, W, (v) => {
-        if (!Number.isFinite(v)) return [128, 128, 128, 40];
+        // Grey marks places outside the elevation file, but not over a map.
+        if (!Number.isFinite(v)) return onMap ? [0, 0, 0, 0] : [128, 128, 128, 40];
         if (v < 0.72) return [40, 36, 30, Math.round(255 * Math.min(0.55, (0.72 - v) * 1.1))];
         return [255, 255, 255, Math.round(255 * Math.min(0.35, (v - 0.72) * 1.2))];
       });

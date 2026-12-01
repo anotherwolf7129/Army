@@ -92,17 +92,28 @@
   // from the bottom left corner, `size` across). Positions are in CSS pixels
   // of a square `cssSize` wide, top left origin, ready for absolutely placed
   // images. `pixelRatio` asks for sharper tiles on high density screens.
-  function tilesFor(provider, frame, cssSize, { pixelRatio = 1, key = '' } = {}) {
+  function tilesFor(provider, frame, cssSize, { pixelRatio = 1, key = '', maxTiles = 64 } = {}) {
     const p = typeof provider === 'string' ? PROVIDERS[provider] : provider;
     if (!p) throw new Error('Unknown map provider');
     if (p.needsKey && !key) return { tiles: [], zoom: NaN, missingKey: true };
     const sw = frame.toLatLon(0, 0);
     const ne = frame.toLatLon(frame.size, frame.size);
-    const z = chooseZoom(frame.centerLat, frame.size / (cssSize * pixelRatio), p.maxZoom);
-    const x0 = Math.floor(tileX(sw.lon, z));
-    const x1 = Math.floor(tileX(ne.lon, z));
-    const y0 = Math.floor(tileY(ne.lat, z));
-    const y1 = Math.floor(tileY(sw.lat, z));
+    // The sharpest zoom for the screen, stepped down while it would need too
+    // many tiles (large windows on high density screens). The tiles are then
+    // drawn a little larger, which costs some sharpness, not the map.
+    let z = chooseZoom(frame.centerLat, frame.size / (cssSize * pixelRatio), p.maxZoom);
+    let x0;
+    let x1;
+    let y0;
+    let y1;
+    for (;;) {
+      x0 = Math.floor(tileX(sw.lon, z));
+      x1 = Math.floor(tileX(ne.lon, z));
+      y0 = Math.floor(tileY(ne.lat, z));
+      y1 = Math.floor(tileY(sw.lat, z));
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) <= maxTiles || z === 0) break;
+      z--;
+    }
     const n = 2 ** z;
     const tiles = [];
     const toCss = (lat, lon) => {
@@ -123,7 +134,6 @@
         });
       }
     }
-    if (tiles.length > 64) throw new Error('Too many map tiles for one view');
     return { tiles, zoom: z };
   }
 
