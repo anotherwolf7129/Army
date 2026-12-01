@@ -58,12 +58,38 @@
 
   // Solve for the adjusted wind on an n × n grid of cells (row 0 south).
   // Boundary: λ = 0 just outside the map, so air may enter and leave freely.
-  function solveWind({ z, n, cell, depth, windFrom, windSpeed, tol = 1e-8, maxIter = 4000 }) {
+  // The starting wind is either one wind for the whole map (windFrom,
+  // windSpeed) or a field `base` = { u, v } per cell, east and north in m/s,
+  // for example interpolated from several weather stations. `rotate` turns
+  // the starting wind clockwise by that many degrees (the wind error offsets).
+  function solveWind({ z, n, cell, depth, windFrom, windSpeed, base, rotate = 0, tol = 1e-8, maxIter = 4000 }) {
     const N = n * n;
+    if (!z) z = new Float64Array(N);
     const { h, zmin, lid } = layerThickness(z, depth);
-    const phi = ((windFrom + 180) * Math.PI) / 180;
-    const v0x = windSpeed * Math.sin(phi);
-    const v0y = windSpeed * Math.cos(phi);
+    const U0 = new Float64Array(N);
+    const V0 = new Float64Array(N);
+    if (base) {
+      // Wind "from" turns clockwise, so the vector it blows along turns clockwise too.
+      const a = (rotate * Math.PI) / 180;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      for (let k = 0; k < N; k++) {
+        U0[k] = base.u[k] * c + base.v[k] * sn;
+        V0[k] = -base.u[k] * sn + base.v[k] * c;
+      }
+    } else {
+      const phi = ((windFrom + rotate + 180) * Math.PI) / 180;
+      U0.fill(windSpeed * Math.sin(phi));
+      V0.fill(windSpeed * Math.cos(phi));
+    }
+    let meanSpeed = 0;
+    for (let k = 0; k < N; k++) meanSpeed += Math.hypot(U0[k], V0[k]) / N;
+    // Starting wind on cell faces: the average of the two cells, or the cell's
+    // own value on the map edge.
+    const ue = (k, i) => (i < n - 1 ? 0.5 * (U0[k] + U0[k + 1]) : U0[k]);
+    const uw = (k, i) => (i > 0 ? 0.5 * (U0[k] + U0[k - 1]) : U0[k]);
+    const vn = (k, j) => (j < n - 1 ? 0.5 * (V0[k] + V0[k + n]) : V0[k]);
+    const vs = (k, j) => (j > 0 ? 0.5 * (V0[k] + V0[k - n]) : V0[k]);
 
     // Face thickness: east face of each cell (he) and north face (hn).
     // Faces on the map edge use the cell's own thickness.
@@ -87,7 +113,7 @@
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
-        b[k] = cell * (he[k] * v0x - hw(k, i) * v0x + hn[k] * v0y - hs(k, j) * v0y);
+        b[k] = cell * (he[k] * ue(k, i) - hw(k, i) * uw(k, i) + hn[k] * vn(k, j) - hs(k, j) * vs(k, j));
         diag[k] = he[k] + hw(k, i) + hn[k] + hs(k, j);
         bNorm += b[k] * b[k];
       }
@@ -153,27 +179,27 @@
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
-        u[k] = v0x + (L(i + 1, j) - L(i - 1, j)) / (2 * cell);
-        v[k] = v0y + (L(i, j + 1) - L(i, j - 1)) / (2 * cell);
+        u[k] = U0[k] + (L(i + 1, j) - L(i - 1, j)) / (2 * cell);
+        v[k] = V0[k] + (L(i, j + 1) - L(i, j - 1)) / (2 * cell);
       }
     }
 
     // Largest net flux out of any cell, relative to the flux the reported wind
     // carries through one face. Near zero means mass is conserved.
     let divMax = 0;
-    const ref = windSpeed * depth * cell || 1;
+    const ref = meanSpeed * depth * cell || 1;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
-        const fe = he[k] * (v0x * cell + (L(i + 1, j) - L(i, j)));
-        const fw = hw(k, i) * (v0x * cell + (L(i, j) - L(i - 1, j)));
-        const fn = hn[k] * (v0y * cell + (L(i, j + 1) - L(i, j)));
-        const fs = hs(k, j) * (v0y * cell + (L(i, j) - L(i, j - 1)));
+        const fe = he[k] * (ue(k, i) * cell + (L(i + 1, j) - L(i, j)));
+        const fw = hw(k, i) * (uw(k, i) * cell + (L(i, j) - L(i - 1, j)));
+        const fn = hn[k] * (vn(k, j) * cell + (L(i, j + 1) - L(i, j)));
+        const fs = hs(k, j) * (vs(k, j) * cell + (L(i, j) - L(i, j - 1)));
         divMax = Math.max(divMax, Math.abs(fe - fw + fn - fs) / ref);
       }
     }
 
-    return { n, cell, size: n * cell, u, v, h, zmin, lid, depth, windFrom, windSpeed, iterations, residual: rel, divMax };
+    return { n, cell, size: n * cell, u, v, h, zmin, lid, depth, windFrom, windSpeed, meanSpeed, iterations, residual: rel, divMax };
   }
 
   // Bilinear wind at a point. Outside the map the edge value is used.
@@ -271,8 +297,11 @@
   }
 
   // Transport over terrain. grid is { z, n, cell } from Terrain.gridElevation,
-  // row 0 south. Fields for each wind offset are solved once and kept.
-  function terrainTransport(met, grid, { depth } = {}) {
+  // row 0 south; z may be left out for flat ground. `base` is an optional
+  // starting wind field { u, v } on the same grid, such as winds interpolated
+  // from weather stations; without it the reported wind is used everywhere.
+  // Fields for each wind offset are solved once and kept.
+  function terrainTransport(met, grid, { depth, base } = {}) {
     const d = depth || defaultDepth(met.stability);
     const sig = P.sigmaFunctions(met.stability, met.terrain);
     const H = met.releaseHeight || 0;
@@ -281,13 +310,15 @@
       const key = off.toFixed(4);
       let f = fields.get(key);
       if (!f) {
-        f = solveWind({ z: grid.z, n: grid.n, cell: grid.cell, depth: d, windFrom: met.windFrom + off, windSpeed: met.windSpeed });
+        f = base
+          ? solveWind({ z: grid.z, n: grid.n, cell: grid.cell, depth: d, base, rotate: off, windFrom: met.windFrom, windSpeed: met.windSpeed })
+          : solveWind({ z: grid.z, n: grid.n, cell: grid.cell, depth: d, windFrom: met.windFrom + off, windSpeed: met.windSpeed });
         fields.set(key, f);
       }
       return f;
     };
     return {
-      kind: 'terrain',
+      kind: base ? (grid.z ? 'terrain+stations' : 'stations') : 'terrain',
       met,
       depth: d,
       field: fieldFor,

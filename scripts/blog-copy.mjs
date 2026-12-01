@@ -17,7 +17,7 @@ if (!out) {
 }
 fs.mkdirSync(out, { recursive: true });
 
-const SCRIPTS = ['plume-core.js', 'terrain.js', 'wind.js'];
+const SCRIPTS = ['plume-core.js', 'terrain.js', 'wind.js', 'stations.js'];
 const BASE = '/projects/source-tracking/';
 
 let commit = 'unknown';
