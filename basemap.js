@@ -160,9 +160,29 @@
         }
         if (results.length) break;
       }
-      return results;
+      return rankResults(results, q);
     }
     throw new Error('Unknown search provider');
+  }
+
+  // VWorld lists shops that carry a landmark's name ("강릉역 옹막") before the
+  // landmark itself. Put exact name matches first, then names that start with
+  // the query, keep VWorld's order otherwise, and drop repeats of one place.
+  function rankResults(results, query) {
+    const q = query.replace(/\s+/g, '');
+    const title = (r) => r.name.split(',')[0].replace(/\s+/g, '');
+    const rank = (r) => (title(r) === q ? 0 : title(r).startsWith(q) ? 1 : 2);
+    const seen = new Set();
+    return results
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
+      .map((x) => x.r)
+      .filter((r) => {
+        const k = `${title(r)}|${r.lat.toFixed(4)}|${r.lon.toFixed(4)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
   }
 
   // VWorld's search does not allow calls from other sites (no CORS) but
@@ -186,5 +206,5 @@
     });
   }
 
-  return { PROVIDERS, chooseZoom, tilesFor, searchPlaces, tileX, tileY, tileLat, tileLon };
+  return { PROVIDERS, chooseZoom, tilesFor, searchPlaces, rankResults, tileX, tileY, tileLat, tileLon };
 });
