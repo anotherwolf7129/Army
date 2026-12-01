@@ -11,8 +11,9 @@ weather. It is not there yet. See [ROADMAP.md](ROADMAP.md) for the steps and the
 validation it must pass first.
 
 > **Prototype, not yet validated.** Today it assumes a steady wind (typed, or
-> spread from weather station files), simplified terrain flow and one continuous
-> release. Against one real tracer trial it did well in
+> spread from weather station files), simplified terrain flow and one release
+> that starts once and may stop (its start and length are worked out from the
+> report times, tested so far only on simulated data). Against one real tracer trial it did well in
 > steady wind. In light wind under 2 m/s it is rough even with the meander
 > and wider direction spread it now uses there (see
 > [validation](validation/README.md)). Do not base real decisions on it. Real

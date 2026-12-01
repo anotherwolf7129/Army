@@ -250,12 +250,21 @@ export function forwardCheck(cases) {
 const BAG_FLOOR = 5e-5;
 const ALARM_PPT = 50; // net pptv, binary threshold for the alarm scenario
 
+// With --timing on, every report is stamped with the middle of its bag
+// period (t = 300 s) and the release start and duration are left unknown:
+// eight starts over the page's default window (P.defaultLookback, at least
+// an hour), durations of 1, 5 and 20 minutes or still going. The true
+// release began 30 minutes or more before each period.
+const TIMING = { starts: 8, durations: [60, 300, 1200, Infinity] };
+
 function inferCase(c, reports, opts) {
   const sensor = { floor: BAG_FLOOR, ...(opts.sensor || {}) };
+  if (opts.timing) reports = reports.map((r) => ({ ...r, t: 300 }));
   const res = P.infer(reports, c.met, {
     domain: DOMAIN,
     grid: opts.grid,
-    nQ: opts.nQ,
+    nQ: opts.timing ? Math.round((opts.nQ * 4) / 5) : opts.nQ,
+    release: opts.timing ? { ...P.releaseStarts(300, P.defaultLookback(DOMAIN, c.met.windSpeed), TIMING.starts), durations: TIMING.durations } : undefined,
     nDir: P.dirSteps(c.met.windDirSigma),
     sensor,
     modelErrorLn: opts.modelErrorLn,
@@ -286,19 +295,19 @@ function pick(arr, k, rng) {
 //  read8    one sampler in the plume plus 7 others at random, concentrations
 //  alarm8   the same eight as binary detectors at 50 pptv net, the first
 //           one a confirmed alarm (how an incident actually starts)
-export function backtrack(cases, { draws = 4, grid = 64, nQ = 30, seed = 7, modelErrorLn } = {}) {
+export function backtrack(cases, { draws = 4, grid = 64, nQ = 30, seed = 7, modelErrorLn, timing = false } = {}) {
   const rng = P.mulberry32(seed);
   const out = { all: [], read8: [], alarm8: [] };
   for (const c of cases) {
     const hot = c.obs.filter((o) => o.ppt - BACKGROUND_PPT >= ALARM_PPT);
     if (!hot.length) continue;
-    out.all.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, c.obs.map((o) => ({ x: o.x, y: o.y, kind: 'reading', value: o.mg })), { grid, nQ, modelErrorLn }) });
+    out.all.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, c.obs.map((o) => ({ x: o.x, y: o.y, kind: 'reading', value: o.mg })), { grid, nQ, modelErrorLn, timing }) });
     for (let d = 0; d < draws; d++) {
       const first = hot[Math.floor(rng() * hot.length)];
       const others = pick(c.obs.filter((o) => o !== first), 7, rng);
       const chosen = [first, ...others];
       const readings = chosen.map((o) => ({ x: o.x, y: o.y, kind: 'reading', value: o.mg }));
-      out.read8.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, readings, { grid, nQ, modelErrorLn }) });
+      out.read8.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, readings, { grid, nQ, modelErrorLn, timing }) });
       const t = pptToMg(ALARM_PPT, 25.2, 10);
       const alarms = chosen.map((o, k) => ({
         x: o.x,
@@ -308,7 +317,7 @@ export function backtrack(cases, { draws = 4, grid = 64, nQ = 30, seed = 7, mode
         detected: k === 0 ? true : o.mg >= t,
         ...(k === 0 ? { confirmed: true } : {}),
       }));
-      out.alarm8.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, alarms, { grid, nQ, modelErrorLn }) });
+      out.alarm8.push({ id: c.id, iop: c.iop, light: c.lightWind, ...inferCase(c, alarms, { grid, nQ, modelErrorLn, timing }) });
     }
   }
   return out;
@@ -369,7 +378,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     table(`Forward, ${label}, wind 2 m/s or more`, run.forward.steady);
     table(`Forward, ${label}, wind under 2 m/s`, run.forward.lightWind);
     {
-      const bt = backtrack(cases, { draws: quick ? 1 : 4, grid: quick ? 48 : 64, modelErrorLn });
+      const bt = backtrack(cases, { draws: quick ? 1 : 4, grid: quick ? 48 : 64, modelErrorLn, timing: arg('--timing', 'off') === 'on' });
       run.backtrack = {};
       for (const [name, rows] of Object.entries(bt)) {
         const groups = { steady: rows.filter((r) => !r.light), lightWind: rows.filter((r) => r.light) };

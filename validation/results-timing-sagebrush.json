@@ -1,0 +1,273 @@
+{
+  "dataset": "Project Sagebrush Phase 1 (NOAA ARL FRD, 2013)",
+  "modelErrorLn": 0.7,
+  "runs": {
+    "srdt": {
+      "cases": 60,
+      "lightWindCases": 10,
+      "forward": {
+        "steady": {
+          "pairs": 3048,
+          "fac2": 0.3362860892388451,
+          "missedPlume": 0.06069553805774278,
+          "geoBias": 0.9074450186573807,
+          "sdLnRatio": 1.5835501025090517,
+          "arcs": 196,
+          "arcFac2": 0.5102040816326531,
+          "arcGeoBias": 0.9404647178089228,
+          "arcSdLn": 1.1306235069552464
+        },
+        "lightWind": {
+          "pairs": 441,
+          "fac2": 0.034013605442176874,
+          "missedPlume": 0.8412698412698413,
+          "geoBias": 3.4405144036703943,
+          "sdLnRatio": 2.171738577639728,
+          "arcs": 28,
+          "arcFac2": 0,
+          "arcGeoBias": 21.476118585132944,
+          "arcSdLn": 1.5531090628140947
+        }
+      },
+      "backtrack": {
+        "all": {
+          "steady": {
+            "cases": 49,
+            "medianMissM": 80.32745483332582,
+            "p90MissM": 402.4332242745373,
+            "within500m": 0.9387755102040817,
+            "coverage90": 0.9183673469387755,
+            "coverage50": 0.6326530612244898,
+            "medianArea90Km2": 0.25,
+            "medianRateRatio": 0.9068033348586019,
+            "rateIn90": 0.3877551020408163
+          },
+          "lightWind": {
+            "cases": 7,
+            "medianMissM": 1826.6643096091848,
+            "p90MissM": 7204.092760368928,
+            "within500m": 0.14285714285714285,
+            "coverage90": 0.14285714285714285,
+            "coverage50": 0,
+            "medianArea90Km2": 0.53125,
+            "medianRateRatio": 102.18045063053529,
+            "rateIn90": 0.2857142857142857
+          },
+          "IOP1": {
+            "cases": 8,
+            "medianMissM": 3524.4958082357593,
+            "p90MissM": 7204.092760368928,
+            "within500m": 0.125,
+            "coverage90": 0.125,
+            "coverage50": 0,
+            "medianArea90Km2": 0.5859375,
+            "medianRateRatio": 73.1877203046819,
+            "rateIn90": 0.375
+          },
+          "IOP2": {
+            "cases": 12,
+            "medianMissM": 141.73674821171787,
+            "p90MissM": 613.3534869877238,
+            "within500m": 0.8333333333333334,
+            "coverage90": 0.75,
+            "coverage50": 0.5,
+            "medianArea90Km2": 0.25,
+            "medianRateRatio": 0.368448258955707,
+            "rateIn90": 0
+          },
+          "IOP3": {
+            "cases": 12,
+            "medianMissM": 126.3032066101253,
+            "p90MissM": 126.3032066101253,
+            "within500m": 1,
+            "coverage90": 1,
+            "coverage50": 0.25,
+            "medianArea90Km2": 0.25,
+            "medianRateRatio": 0.7897287847835872,
+            "rateIn90": 0.3333333333333333
+          },
+          "IOP4": {
+            "cases": 12,
+            "medianMissM": 54.336911947588625,
+            "p90MissM": 157.17028981331043,
+            "within500m": 1,
+            "coverage90": 1,
+            "coverage50": 0.8333333333333334,
+            "medianArea90Km2": 0.25,
+            "medianRateRatio": 1.488246260322474,
+            "rateIn90": 0.3333333333333333
+          },
+          "IOP5": {
+            "cases": 12,
+            "medianMissM": 54.336911947588625,
+            "p90MissM": 157.17028981331043,
+            "within500m": 1,
+            "coverage90": 1,
+            "coverage50": 1,
+            "medianArea90Km2": 0.25,
+            "medianRateRatio": 0.9234397934452989,
+            "rateIn90": 0.8333333333333334
+          }
+        },
+        "read8": {
+          "steady": {
+            "cases": 196,
+            "medianMissM": 157.17028981331043,
+            "p90MissM": 963.4326650057076,
+            "within500m": 0.8622448979591837,
+            "coverage90": 0.8877551020408163,
+            "coverage50": 0.7244897959183674,
+            "medianArea90Km2": 0.484375,
+            "medianRateRatio": 1.4250027508014114,
+            "rateIn90": 0.8826530612244898
+          },
+          "lightWind": {
+            "cases": 28,
+            "medianMissM": 3045.90772191646,
+            "p90MissM": 6041.270768638002,
+            "within500m": 0.10714285714285714,
+            "coverage90": 0.42857142857142855,
+            "coverage50": 0.10714285714285714,
+            "medianArea90Km2": 30.7578125,
+            "medianRateRatio": 31.03105469188532,
+            "rateIn90": 0.75
+          },
+          "IOP1": {
+            "cases": 32,
+            "medianMissM": 3367.292318430505,
+            "p90MissM": 5778.923126327257,
+            "within500m": 0.09375,
+            "coverage90": 0.375,
+            "coverage50": 0.09375,
+            "medianArea90Km2": 29.2265625,
+            "medianRateRatio": 27.58037965608076,
+            "rateIn90": 0.78125
+          },
+          "IOP2": {
+            "cases": 48,
+            "medianMissM": 230.65667126705873,
+            "p90MissM": 2085.7738372124627,
+            "within500m": 0.7291666666666666,
+            "coverage90": 0.7916666666666666,
+            "coverage50": 0.6875,
+            "medianArea90Km2": 1.7265625,
+            "medianRateRatio": 3.0962548375858985,
+            "rateIn90": 0.9375
+          },
+          "IOP3": {
+            "cases": 48,
+            "medianMissM": 187.86344977749908,
+            "p90MissM": 479.0120040249513,
+            "within500m": 0.9166666666666666,
+            "coverage90": 0.875,
+            "coverage50": 0.5,
+            "medianArea90Km2": 0.3203125,
+            "medianRateRatio": 1.2956932559036693,
+            "rateIn90": 0.9375
+          },
+          "IOP4": {
+            "cases": 48,
+            "medianMissM": 157.17028981331043,
+            "p90MissM": 435.54850476152484,
+            "within500m": 0.9166666666666666,
+            "coverage90": 0.9791666666666666,
+            "coverage50": 0.8333333333333334,
+            "medianArea90Km2": 0.5,
+            "medianRateRatio": 2.0646918972006008,
+            "rateIn90": 0.7708333333333334
+          },
+          "IOP5": {
+            "cases": 48,
+            "medianMissM": 80.32745483332582,
+            "p90MissM": 229.0251077938836,
+            "within500m": 0.9583333333333334,
+            "coverage90": 0.9791666666666666,
+            "coverage50": 0.9375,
+            "medianArea90Km2": 0.328125,
+            "medianRateRatio": 0.9889546244792575,
+            "rateIn90": 0.875
+          }
+        },
+        "alarm8": {
+          "steady": {
+            "cases": 196,
+            "medianMissM": 229.0251077938836,
+            "p90MissM": 1102.4756233132775,
+            "within500m": 0.7908163265306123,
+            "coverage90": 0.9489795918367347,
+            "coverage50": 0.8061224489795918,
+            "medianArea90Km2": 4.4609375,
+            "medianRateRatio": 12.321026663478882,
+            "rateIn90": 0.8469387755102041
+          },
+          "lightWind": {
+            "cases": 28,
+            "medianMissM": 1382.8537709905688,
+            "p90MissM": 2861.285113371263,
+            "within500m": 0.07142857142857142,
+            "coverage90": 0.6071428571428571,
+            "coverage50": 0.21428571428571427,
+            "medianArea90Km2": 42.4296875,
+            "medianRateRatio": 35.375798374383926,
+            "rateIn90": 0.8571428571428571
+          },
+          "IOP1": {
+            "cases": 32,
+            "medianMissM": 1382.8537709905688,
+            "p90MissM": 2698.9724896708376,
+            "within500m": 0.0625,
+            "coverage90": 0.53125,
+            "coverage50": 0.1875,
+            "medianArea90Km2": 41.125,
+            "medianRateRatio": 37.38979206936495,
+            "rateIn90": 0.84375
+          },
+          "IOP2": {
+            "cases": 48,
+            "medianMissM": 404.91001320187405,
+            "p90MissM": 2524.965841353106,
+            "within500m": 0.6041666666666666,
+            "coverage90": 0.875,
+            "coverage50": 0.625,
+            "medianArea90Km2": 5.390625,
+            "medianRateRatio": 19.232524738681235,
+            "rateIn90": 0.9166666666666666
+          },
+          "IOP3": {
+            "cases": 48,
+            "medianMissM": 200.5056108940595,
+            "p90MissM": 633.4054783470065,
+            "within500m": 0.875,
+            "coverage90": 1,
+            "coverage50": 0.875,
+            "medianArea90Km2": 4.1484375,
+            "medianRateRatio": 2.1172405862023638,
+            "rateIn90": 1
+          },
+          "IOP4": {
+            "cases": 48,
+            "medianMissM": 229.0251077938836,
+            "p90MissM": 613.3534869877238,
+            "within500m": 0.8541666666666666,
+            "coverage90": 1,
+            "coverage50": 0.8958333333333334,
+            "medianArea90Km2": 4.265625,
+            "medianRateRatio": 67.81385955054407,
+            "rateIn90": 0.625
+          },
+          "IOP5": {
+            "cases": 48,
+            "medianMissM": 227.0986320771502,
+            "p90MissM": 613.3534869877238,
+            "within500m": 0.8958333333333334,
+            "coverage90": 1,
+            "coverage50": 0.8958333333333334,
+            "medianArea90Km2": 4.3828125,
+            "medianRateRatio": 12.952461507233625,
+            "rateIn90": 0.8541666666666666
+          }
+        }
+      }
+    }
+  }
+}

@@ -257,17 +257,35 @@
     // Downwind half circle by the wind leaving the source.
     const ux = m > 1 ? tr.x[1] - tr.x[0] : 0;
     const uy = m > 1 ? tr.y[1] - tr.y[0] : 0;
-    const random = (p) => (F > 0 && m > 1 ? F * P.randomPlumeValue(src.q, Math.hypot(p.x - src.x, p.y - src.y), met, sig, H, (p.x - src.x) * ux + (p.y - src.y) * uy) : 0);
+    const sv = Math.max(P.SIGMA_V_MIN, (met && met.sigmaV) || 0);
+    const uR = Math.sqrt(Math.max(0, (met && met.windSpeed) || 0) ** 2 + 2 * sv * sv);
+    function parts(p) {
+      const c = coherentPart(p);
+      const out = [{ c: (1 - F) * c.c, T: c.T, sT: c.sT }];
+      if (F > 0 && m > 1) {
+        const r = Math.hypot(p.x - src.x, p.y - src.y);
+        const TR = r / uR;
+        out.push({
+          c: F * P.randomPlumeValue(src.q, r, met, sig, H, (p.x - src.x) * ux + (p.y - src.y) * uy),
+          T: TR,
+          sT: r > 0 ? P.timeSpread(TR, sig.y(r), uR) : 1,
+        });
+      }
+      return out;
+    }
     return {
       path: tr,
-      at(p) {
-        return (1 - F) * coherent(p) + random(p);
+      parts,
+      at(p, rel) {
+        const ps = parts(p);
+        if (!rel || !Number.isFinite(p.t)) return ps.length === 1 ? ps[0].c : ps[0].c + ps[1].c;
+        return P.timedValue(ps, p.t, rel);
       },
-      coherent,
+      coherent: (p) => coherentPart(p).c,
       centerline,
     };
-    function coherent(p) {
-        if (m < 2) return 0;
+    function coherentPart(p) {
+        if (m < 2) return { c: 0, T: 0, sT: 1 };
         let best = Infinity;
         let along = 0;
         let time = 0;
@@ -290,8 +308,9 @@
             time = tr.t[i] + q * (tr.t[i + 1] - tr.t[i]);
           }
         }
-        if (!(time > 0)) return 0;
-        return P.plumeValue(src.q, along, Math.sqrt(best), along / time, sig, H);
+        if (!(time > 0)) return { c: 0, T: 0, sT: 1 };
+        const u = along / time;
+        return { c: P.plumeValue(src.q, along, Math.sqrt(best), u, sig, H), T: time, sT: P.timeSpread(time, sig.y(along), u) };
     }
     function centerline(down) {
         if (m < 2 || down > tr.s[m - 1]) return null;

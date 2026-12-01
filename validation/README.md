@@ -227,6 +227,76 @@ the alarm search area (4.3 to 8.7 km²) without catching any more sources, so it
 is used only in light wind. Results for 2 m/s and above are unchanged. Full
 numbers: `results-lightwind.json`.
 
+## Release timing
+
+Real releases start and often stop: a shell, a sprayer pass, a valve that is
+shut. Reports then come in over time, and a detector that reads nothing may
+not have been reached yet, or may already have been passed.
+
+**Method.** A release running from a start time to an end time reaches a
+point after the travel time. The share of the steady concentration present at
+the report's time follows Palazzi et al. (1982, Atmospheric Environment 16,
+2785): the difference of two normal distribution functions, which is 1 inside
+a long release and a Gaussian puff for a short one. The spread in arrival time
+combines the along-wind spread of the cloud (taken equal to the crosswind
+spread, as puff models usually assume) with a 25% error in travel time from
+the wind speed. The 25% is an assumption, not measured. The start is left
+unknown over a window ending at the first alarm (8 steps), and the length is
+left unknown among 1, 5 and 20 minutes and still going, so the reports decide.
+
+The extra unknowns made the search about 20 times larger. Each report's
+likelihood is now read from a table instead of computed, which made a steady
+run about six times faster (about 0.1 s on a laptop) and a timed run take
+about 2 s.
+
+**Simulated check** (`timing.mjs`, `results-timing.json`). No public trial
+with short releases and timed detector reports has been loaded yet, so the
+truth comes from the model itself. That tests the method, not the physics.
+Wind 3 m/s, 30 cases each, eight detectors.
+
+| Situation | Steady model: 90% area holds the source | With timing |
+|---|---|---|
+| Early: reports within 2 minutes of the first alarm | 97 to 100% | 97 to 100% |
+| Late, after a 1 or 5 minute burst: reports 10 to 30 minutes on | 80 to 100% | 97 to 100% |
+| Late, after a 20 minute release | 47 to 70% | 93% |
+| Late, leak still going | 97 to 100% | 93 to 97% |
+
+After a 1 minute burst, the steady model's search area for readings was about
+50 km², because it took the empty readings along the cloud's old path as
+evidence against the source. With timing it was about 11 km² and the median
+miss halved (524 m to 253 m). Early in an incident timing makes little
+difference, since few reports have had time to be wrong.
+
+Whether the release is still going at the last report is only stated when the
+chance is above 80% or below 20%. Early on it never was, which is right: two
+minutes of reports cannot tell a 20 minute release from an endless one. Later
+it was stated in 27 to 100% of cases and wrong in at most 3%. The start range
+held the true start in 70 to 100% of cases, lowest for a leak still going,
+where the reports only say it started some time before.
+
+**Telling a leak from a burst matters.** Told it was a 1 minute burst when it
+was really a leak still going, the estimate missed by about 3 km and the 90%
+area almost never held the source. Leaving the length unknown avoided that,
+which is why the page leaves it unknown unless the user chooses otherwise.
+
+**Project Sagebrush.** Its releases ran steadily for hours and every bag in a
+period was sampled at the same time, so timing has nothing to find there. With
+timing forced on anyway (`--timing on`, start and length unknown, start window
+long enough for the cloud to cross the map), wind of 2 m/s or more was
+unchanged: 8 readings 157 m median miss with 89% coverage (157 m, 90% without),
+8 alarms 229 m with 95% (229 m, 96%). In light wind it was worse: for 8
+readings the search area doubled (16.5 to 30.8 km²) and the median miss went
+from 1.3 to 3.0 km, with coverage about the same (46% to 43%). Times that all
+fall together add freedom and no information. So when the length is left
+unknown, the page uses timing only once the reports span at least 5 minutes,
+and says so. That also means the early situation above runs as steady on the
+page. Full numbers: `results-timing-sagebrush.json`.
+
+The start window is by default long enough for the cloud to cross the map
+diagonally at the wind speed, and never under an hour. A fixed hour was tried
+first and ruled out distant sources in light wind, where the cloud needs most
+of an hour to cross 3 km.
+
 ## Run it
 
 ```sh
@@ -236,6 +306,8 @@ node validation/sagebrush.mjs --stability solar --model-error 1.0 --json out.jso
 node validation/sagebrush.mjs --stability srdt   # or turner, sigma, all
 node validation/sagebrush.mjs --stability srdt --ground urban   # rough ground curves, as the page now uses
 node validation/sagebrush.mjs --stability srdt --ground urban --meander off --dir fixed   # light wind handling off
+node validation/sagebrush.mjs --stability srdt --ground urban --timing on   # start and length unknown
+node validation/timing.mjs --cases 30 --json out.json   # simulated timing check, about 15 minutes
 ```
 
 `--meander auto` (default) uses it below 2 m/s, `on` at every speed. `--dir light`

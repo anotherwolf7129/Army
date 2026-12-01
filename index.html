@@ -237,6 +237,7 @@
         </div>
         <label class="check" id="confirmedRow"><input id="confirmed" type="checkbox" checked> Alarm confirmed (rules out a false alarm)</label>
         <label class="row" id="manualReadingRow"><span>Reading <small>mg per m³</small></span><input id="manualValue" type="number" min="0" step="0.01" value="0.5"></label>
+        <label class="row"><span>Time of report <small>24-hour clock, when the detector gave this result</small></span><input id="reportTime" type="time" step="60"></label>
       </div>
       <h3>Detector position</h3>
       <label class="row" id="posFormatRow" hidden><span>Enter position as</span>
@@ -262,8 +263,25 @@
       </div>
       <p class="hint" id="seedHint"></p>
       <label class="row"><span>Release rate <small>grams per second</small></span><input id="trueQ" type="number" min="1" max="5000" step="10" value="200"></label>
+      <label class="row"><span>How long it lasts</span>
+        <select id="trueDur"><option value="inf" selected>Still going</option><option value="1200">20 minutes</option><option value="300">5 minutes</option><option value="60">A 1 minute burst</option></select></label>
+      <label class="row"><span>Clock for new detectors <small>minutes after the first alarm</small></span><input id="simClock" type="number" min="0" max="120" step="1" value="5"></label>
       <div class="buttons"><button id="randomDetectors">Add 6 random detectors</button></div>
-      <p class="hint">Click the map to add a detector. Its report is simulated from the hidden release.</p>
+      <p class="hint">Click the map to add a detector. Its report is simulated from the hidden release at the clock time above, so a detector the cloud has not reached yet, or has already passed, reports nothing.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Release timing</h2>
+      <label class="row"><span>What kind of release</span>
+        <select id="timing">
+          <option value="unknown" selected>Not known: work it out from the report times</option>
+          <option value="ongoing">A leak that is still going</option>
+          <option value="burst">A short burst, about a minute</option>
+          <option value="steady">Ignore the times (steady release)</option>
+        </select></label>
+      <label class="row"><span>Earliest start <small>minutes before the first alarm. Leave empty to allow time for the cloud to cross the map, at least an hour</small></span><input id="lookback" type="number" min="10" max="600" step="10" placeholder="auto"></label>
+      <p class="hint" id="timingWait" hidden>All reports so far are within 5 minutes of each other, so their times are not used yet. The estimate treats the release as steady until later reports come in.</p>
+      <p class="hint" id="timingHint">A cloud takes time to travel. A detector that has not alarmed yet may simply not have been reached, and one that reads nothing after a short burst may have been passed. Leave this on &ldquo;not known&rdquo; unless you are sure: calling a leak a burst can put the estimate kilometres off.</p>
     </section>
 
     <section class="panel">
@@ -277,7 +295,7 @@
       <h2>Downwind hazard</h2>
       <label class="check"><input id="showHazard" type="checkbox"> Shade where the air is likely above the hazard level</label>
       <label class="row"><span>Hazard level <small>mg per m³</small></span><input id="hazardLevel" type="number" min="0.001" step="0.05" value="0.5"></label>
-      <p class="hint">Orange marks places where at least 1 in 10 of the likely sources would push the air above the hazard level.</p>
+      <p class="hint" id="hazardHint">Orange marks places where at least 1 in 10 of the likely sources would push the air above the hazard level.</p>
     </section>
 
     <section class="panel">
@@ -359,14 +377,15 @@
       <div class="stat"><div class="k">Most likely source</div><div class="v" id="sBest">–</div><div class="s" id="sBestSub"></div></div>
       <div class="stat"><div class="k">Search area</div><div class="v" id="sArea">–</div><div class="s" id="sAreaSub"></div></div>
       <div class="stat"><div class="k">Release rate</div><div class="v" id="sQ">–</div><div class="s" id="sQSub"></div></div>
+      <div class="stat" id="timeStat" hidden><div class="k">Release timing</div><div class="v" id="sT">–</div><div class="s" id="sTSub"></div></div>
       <div class="stat" id="truthStat" hidden><div class="k">Against the true source</div><div class="v" id="sErr">–</div><div class="s" id="sErrSub"></div></div>
     </div>
 
     <section class="panel" style="margin-top:14px; max-width:760px">
       <h2>Reports</h2>
       <div class="tablewrap"><table>
-        <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Lat, lon</th><th>Report</th><th>Type</th><th></th></tr></thead>
-        <tbody id="reportRows"><tr><td colspan="7" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
+        <thead><tr><th>#</th><th>Time</th><th>East (km)</th><th>North (km)</th><th>Lat, lon</th><th>Report</th><th>Type</th><th></th></tr></thead>
+        <tbody id="reportRows"><tr><td colspan="8" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
       </table></div>
     </section>
 
@@ -534,6 +553,7 @@
     state.seed = seed;
     const rng = P.mulberry32(seed);
     state.scenario = P.makeScenario({ domain: DOMAIN, met: met(), q: num('trueQ', 200), rng, margin: 0.25 });
+    state.scenario.release = trueRelease();
     state.reveal = false;
     $('reveal').textContent = 'Reveal true source';
     $('seedHint').textContent = 'Scenario #' + seed + '. The same number always hides the release in the same place.';
@@ -542,13 +562,21 @@
     regenerate();
   }
 
+  // The hidden release runs from time 0 for the chosen length.
+  function trueRelease() {
+    const d = $('trueDur').value;
+    return { start: 0, end: d === 'inf' ? Infinity : +d };
+  }
+
   function placeFirstAlarm(r, m) {
     const p = P.firstAlarm(state.scenario, m, r.threshold, P.mulberry32(r.seed + 1), { domain: DOMAIN, transport: currentTransport() });
-    // If the plume never reaches the alarm level on the map, fall back to 500 m downwind.
+    // If the plume never reaches the alarm level on the map, fall back to 500 m
+    // downwind, when the cloud gets there.
     const v = P.windUnitVectors(P.trueMet(state.scenario, m).windFrom);
-    const fb = { x: state.scenario.source.x + 500 * v.dx, y: state.scenario.source.y + 500 * v.dy };
+    const fb = { x: state.scenario.source.x + 500 * v.dx, y: state.scenario.source.y + 500 * v.dy, t: 500 / Math.max(1, m.windSpeed) + 60 };
     r.x = (p || fb).x;
     r.y = (p || fb).y;
+    r.t = (p || fb).t;
   }
 
   // Simulated reports are recomputed from the truth whenever the weather or
@@ -557,9 +585,13 @@
     const m = met();
     // Keep the hidden wind error, but follow the current release rate.
     state.scenario.source.q = num('trueQ', 200);
+    state.scenario.release = trueRelease();
+    const first = state.lists.test.find((r) => r.first);
     for (const r of state.lists.test) {
       if (r.origin !== 'sim') continue;
       if (r.first) placeFirstAlarm(r, m);
+      // Every other detector is read `dt` seconds after the first alarm.
+      else r.t = (first ? first.t : 0) + (r.dt || 0);
       const rng = P.mulberry32(r.seed);
       const rep = P.simulateReport(state.scenario, m, r, r.kind, { threshold: r.threshold, confirmed: r.first && r.kind === 'binary', transport: currentTransport() }, rng);
       r.value = rep.value;
@@ -574,6 +606,8 @@
     const origin = testing() ? 'sim' : 'manual';
     const threshold = Math.max(1e-4, num('threshold', 0.1));
     const r = { x, y, kind, origin, threshold, seed: (Math.random() * 2 ** 31) | 0 };
+    if (origin === 'sim') r.dt = Math.max(0, num('simClock', 5)) * 60;
+    else r.clock = $('reportTime').value || nowClock();
     if (origin === 'manual') {
       if (kind === 'reading') r.value = Math.max(0, num('manualValue', 0));
       else {
@@ -1143,6 +1177,72 @@
           : 'Load an elevation file to let the wind follow the terrain.';
   }
 
+  // ---- report times ---------------------------------------------------------------
+
+  function nowClock() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  function clockMinutes(c) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(c || '');
+    return m ? +m[1] * 60 + +m[2] : NaN;
+  }
+  // Entered reports carry a clock time. They are put on one timeline in
+  // seconds from the earliest, allowing for midnight in between.
+  function clockBase(list) {
+    const ms = list.map((r) => clockMinutes(r.clock)).filter(Number.isFinite);
+    if (!ms.length) return NaN;
+    const ref = ms[0];
+    const rel = ms.map((m) => ((m - ref + 720 + 1440) % 1440) - 720);
+    return ref + Math.min(...rel);
+  }
+  function withTimes(list) {
+    if (testing()) return list;
+    const base = clockBase(list);
+    return list.map((r) => {
+      const m = clockMinutes(r.clock);
+      if (!Number.isFinite(m) || !Number.isFinite(base)) return r;
+      return { ...r, t: (((m - base) % 1440) + 1440) % 1440 * 60 };
+    });
+  }
+  function clockText(tSeconds) {
+    const base = clockBase(state.reports);
+    if (!Number.isFinite(base)) return '';
+    const m = Math.round(base + tSeconds / 60);
+    const d = ((m % 1440) + 1440) % 1440;
+    return `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`;
+  }
+  function reportTimeText(r) {
+    if (r.origin === 'sim') {
+      const first = state.lists.test.find((q) => q.first);
+      if (!first || !Number.isFinite(r.t)) return '–';
+      return r.first ? 'first alarm' : `+${Math.round((r.t - first.t) / 60)} min`;
+    }
+    return r.clock || '–';
+  }
+
+  // Start time grid ends at the earliest report that saw the cloud: the release
+  // began before that. Durations are left open unless the user says otherwise.
+  function releaseOptions(list) {
+    const mode = $('timing').value;
+    state.timingWaiting = false;
+    if (mode === 'steady') return null;
+    const timed = list.filter((r) => Number.isFinite(r.t));
+    if (!timed.length) return null;
+    // With the length unknown, times within a few minutes of each other say
+    // little about start or length, and in light wind the extra freedom made
+    // the Sagebrush estimates worse. Timing starts once the reports span 5 minutes.
+    const span = Math.max(...timed.map((r) => r.t)) - Math.min(...timed.map((r) => r.t));
+    state.timingWaiting = mode === 'unknown' && span < 300;
+    if (state.timingWaiting) return null;
+    const hit = timed.filter((r) => (r.kind === 'reading' ? r.value >= r.threshold : r.detected));
+    const latest = Math.min(...(hit.length ? hit : timed).map((r) => r.t));
+    const typed = num('lookback', NaN);
+    const lookback = Number.isFinite(typed) && typed >= 10 ? typed * 60 : P.defaultLookback(DOMAIN, met().windSpeed);
+    if (mode === 'unknown') return { ...P.releaseStarts(latest, lookback, 8), durations: [60, 300, 1200, Infinity] };
+    return { ...P.releaseStarts(latest, lookback, 12), durations: [mode === 'burst' ? 60 : Infinity] };
+  }
+
   function run() {
     const t0 = performance.now();
     const m = met();
@@ -1156,17 +1256,23 @@
       const dy = Math.max(0, -r.y, r.y - DOMAIN);
       if (Math.hypot(dx, dy) <= FAR) usedIdx.push(i);
     });
-    const used = usedIdx.map((i) => state.reports[i]);
+    const timedReports = withTimes(state.reports);
+    const used = usedIdx.map((i) => timedReports[i]);
     state.unused = state.reports.length - used.length;
     if (used.length === 0) {
       state.result = null;
       state.hazard = null;
       state.hint = null;
     } else {
-      state.result = P.infer(used, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: P.dirSteps(m.windDirSigma), transport: currentTransport() });
+      const release = releaseOptions(used);
+      state.result = P.infer(used, m, { domain: DOMAIN, grid: GRID, nQ: release ? 24 : 30, nDir: P.dirSteps(m.windDirSigma), transport: currentTransport(), release });
       state.result.misfit = state.result.misfit.map((i) => usedIdx[i]);
+      // With timing, the hazard is wherever the cloud may be over the next 30 minutes.
+      const now = state.result.now;
       state.hazard = $('showHazard').checked
-        ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))
+        ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7), {
+            times: state.result.timing ? [0, 600, 1200, 1800].map((d) => now + d) : undefined,
+          })
         : null;
       state.hint = $('showHint').checked
         ? P.suggestNext(
@@ -1861,6 +1967,54 @@
     $('windWarn').hidden = !on;
   }
 
+  function fmtMass(g) {
+    if (g < 1000) return `${Math.round(g)} g`;
+    if (g < 1e6) return `${(g / 1000).toPrecision(2)} kg`;
+    return `${(g / 1e6).toPrecision(2)} t`;
+  }
+
+  // Release start and length. Starts are grid points, each standing for the
+  // stretch of time around it, so the range is widened by half a step.
+  function renderTiming(res) {
+    const tm = res && res.timing;
+    $('timeStat').hidden = !tm;
+    $('timingWait').hidden = !(res && state.timingWaiting);
+    $('hazardHint').textContent = tm
+      ? 'Orange marks places where at least 1 in 10 of the likely sources would push the air above the hazard level at some point in the next 30 minutes.'
+      : 'Orange marks places where at least 1 in 10 of the likely sources would push the air above the hazard level.';
+    if (!tm) return;
+    const half = tm.starts.length > 1 ? (tm.starts[1] - tm.starts[0]) / 2 : 0;
+    const from = tm.start.p05 - half;
+    const to = Math.min(tm.start.p95 + half, tm.starts[tm.starts.length - 1] + half);
+    const pGoing = tm.stillGoing;
+    if (testing()) {
+      const first = state.lists.test.find((r) => r.first);
+      const ref = first && Number.isFinite(first.t) ? first.t : 0;
+      const a = Math.max(0, Math.round((ref - to) / 60));
+      const b = Math.round((ref - from) / 60);
+      $('sT').textContent = `${a} to ${b} min before the first alarm`;
+    } else {
+      $('sT').textContent = `Started ${clockText(from)} to ${clockText(to)}`;
+    }
+    let sub;
+    if (tm.durations.length === 1) {
+      sub = tm.durations[0] === Infinity ? 'Treated as a leak that is still going.' : 'Treated as a burst of about a minute.' + (tm.amount ? ` About ${fmtMass(tm.amount.median)} released, likely ${fmtMass(tm.amount.p05)} to ${fmtMass(tm.amount.p95)}.` : '');
+    } else if (pGoing >= 0.8) {
+      sub = `Probably still releasing at the last report (${Math.round(pGoing * 100)}% chance).`;
+    } else if (pGoing <= 0.2) {
+      sub = `Probably stopped before the last report (${Math.round((1 - pGoing) * 100)}% chance).` + (tm.amount ? ` About ${fmtMass(tm.amount.median)} released, likely ${fmtMass(tm.amount.p05)} to ${fmtMass(tm.amount.p95)}.` : '');
+    } else {
+      sub = `Cannot yet tell whether it is still releasing (${Math.round(pGoing * 100)}% chance it is). Later reports will show.`;
+    }
+    if (showTruth()) {
+      const r = state.scenario.release;
+      const first = state.lists.test.find((q) => q.first);
+      const lead = first ? Math.round((first.t - r.start) / 60) : 0;
+      sub += ` Truth: started ${lead} min before the first alarm, ${r.end === Infinity ? 'still going' : `lasted ${Math.round((r.end - r.start) / 60)} min`}.`;
+    }
+    $('sTSub').textContent = sub;
+  }
+
   function renderStats() {
     renderLightWind();
     const res = state.result;
@@ -1868,6 +2022,7 @@
     if (!res) {
       for (const id of ['sBest', 'sArea', 'sQ']) $(id).textContent = '–';
       for (const id of ['sBestSub', 'sAreaSub', 'sQSub']) $(id).textContent = '';
+      renderTiming(null);
       return;
     }
     $('sBest').textContent = `${(res.best.x / 1000).toFixed(1)} km E, ${(res.best.y / 1000).toFixed(1)} km N`;
@@ -1883,7 +2038,8 @@
       ? `Inside the dashed outline. In wind under 2 m/s it rarely holds the source, so treat it as rough. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`
       : `Inside the dashed outline, which holds the source 9 times in 10. Based on ${state.reports.length} report${state.reports.length === 1 ? '' : 's'}.`;
     $('sQ').textContent = 'about ' + fmtQ(res.q.median) + ' g/s';
-    $('sQSub').textContent = `grams per second. Likely between ${fmtQ(res.q.p05)} and ${fmtQ(res.q.p95)}`;
+    $('sQSub').textContent = `grams per second while it runs. Likely between ${fmtQ(res.q.p05)} and ${fmtQ(res.q.p95)}`;
+    renderTiming(res);
     if (showTruth()) {
       const s = state.scenario.source;
       const err = Math.hypot(res.best.x - s.x, res.best.y - s.y);
@@ -1900,7 +2056,7 @@
     const tb = $('reportRows');
     tb.innerHTML = '';
     if (!state.reports.length) {
-      tb.innerHTML = '<tr><td colspan="7" style="color:var(--text-secondary)">No reports yet.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="8" style="color:var(--text-secondary)">No reports yet.</td></tr>';
       return;
     }
     state.reports.forEach((r, i) => {
@@ -1909,7 +2065,7 @@
       const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? (r.confirmed ? 'Alarm, confirmed' : 'Alarm') : 'No alarm';
       const ll = state.frame ? state.frame.toLatLon(r.x, r.y) : null;
       const llText = ll ? `${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}` : '–';
-      tr.innerHTML = `<td>${i + 1}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${llText}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
+      tr.innerHTML = `<td>${i + 1}</td><td>${reportTimeText(r)}</td><td>${km(r.x)}</td><td>${km(r.y)}</td><td>${llText}</td><td>${rep}</td><td>${r.first ? 'First alarm' : r.origin === 'manual' ? 'Entered' : 'Simulated'}</td><td><button data-i="${i}">Remove</button></td>`;
       tb.appendChild(tr);
     });
     tb.querySelectorAll('button').forEach((b) =>
@@ -2001,6 +2157,9 @@
     $(id).addEventListener('change', () => { syncStability(); updateWindWords(); regenerate(); });
   }
   $('autoStab').addEventListener('change', () => { syncStability(); regenerate(); });
+  $('trueDur').addEventListener('change', regenerate);
+  for (const id of ['timing', 'lookback']) $(id).addEventListener('change', schedule);
+  $('reportTime').value = nowClock();
   $('windDirSigma').addEventListener('change', () => {
     // In a test the hidden wind error is drawn from this spread, so a new spread means a new draw.
     if (testing()) newScenario(state.seed);
@@ -2097,6 +2256,7 @@
         origin: 'sim',
         threshold: Math.max(1e-4, num('threshold', 0.1)),
         seed: (rng() * 2 ** 31) | 0,
+        dt: Math.max(0, num('simClock', 5)) * 60,
       });
     }
     regenerate();
