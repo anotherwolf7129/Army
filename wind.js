@@ -250,12 +250,23 @@
   }
 
   // A source whose plume follows the streamline from it.
-  function streamSource(f, src, sig, H) {
+  function streamSource(f, src, sig, H, met) {
     const tr = trace(f, src.x, src.y);
     const m = tr.x.length;
+    const F = met ? P.meanderFraction(met) : 0;
+    // Downwind half circle by the wind leaving the source.
+    const ux = m > 1 ? tr.x[1] - tr.x[0] : 0;
+    const uy = m > 1 ? tr.y[1] - tr.y[0] : 0;
+    const random = (p) => (F > 0 && m > 1 ? F * P.randomPlumeValue(src.q, Math.hypot(p.x - src.x, p.y - src.y), met, sig, H, (p.x - src.x) * ux + (p.y - src.y) * uy) : 0);
     return {
       path: tr,
       at(p) {
+        return (1 - F) * coherent(p) + random(p);
+      },
+      coherent,
+      centerline,
+    };
+    function coherent(p) {
         if (m < 2) return 0;
         let best = Infinity;
         let along = 0;
@@ -281,8 +292,8 @@
         }
         if (!(time > 0)) return 0;
         return P.plumeValue(src.q, along, Math.sqrt(best), along / time, sig, H);
-      },
-      centerline(down) {
+    }
+    function centerline(down) {
         if (m < 2 || down > tr.s[m - 1]) return null;
         let i = 0;
         while (i < m - 2 && tr.s[i + 1] < down) i++;
@@ -292,8 +303,7 @@
         const ty = (tr.y[i + 1] - tr.y[i]) / L;
         // Same handedness as the flat plume's crosswind vector.
         return { x: tr.x[i] + q * (tr.x[i + 1] - tr.x[i]), y: tr.y[i] + q * (tr.y[i + 1] - tr.y[i]), nx: ty, ny: -tx };
-      },
-    };
+    }
   }
 
   // Transport over terrain. grid is { z, n, cell } from Terrain.gridElevation,
@@ -323,7 +333,7 @@
       depth: d,
       field: fieldFor,
       source(src, off = 0) {
-        return streamSource(fieldFor(off), src, sig, H);
+        return streamSource(fieldFor(off), src, sig, H, met);
       },
     };
   }

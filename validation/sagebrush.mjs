@@ -99,6 +99,12 @@ export function stabilityFromSigmaTheta(sig) {
   return 'F';
 }
 
+// Wind direction uncertainty. 'fixed' is the page's default of 10 degrees.
+// 'light' is the page's rule (P.lightWindDirSigma).
+export function dirSigmaFor(ws, rule) {
+  return rule === 'light' ? P.lightWindDirSigma(ws, 10) : 10;
+}
+
 // Local clock minutes since 1970 from a date like 20131002 and a time like 1430.
 function Stations_time(date, hhmm) {
   return Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8), +hhmm.slice(0, 2), +hhmm.slice(2, 4)) / 60000;
@@ -115,7 +121,7 @@ function samplerXY(s) {
 }
 
 // One case is a single 10 minute bag period with that period's weather.
-export function buildCases(iops, { stability = 'solar', height = 10, terrain = 'open' } = {}) {
+export function buildCases(iops, { stability = 'solar', height = 10, terrain = 'open', meander, dirRule = 'light' } = {}) {
   const cases = [];
   for (const iop of iops) {
     const pts = iop.samplers.map(samplerXY);
@@ -144,7 +150,8 @@ export function buildCases(iops, { stability = 'solar', height = 10, terrain = '
         stability: cls,
         terrain,
         releaseHeight: RELEASE_HEIGHT,
-        windDirSigma: 10,
+        windDirSigma: dirSigmaFor(ws, dirRule),
+        meander,
       };
       const obs = [];
       per.ppt.forEach((v, i) => {
@@ -249,7 +256,7 @@ function inferCase(c, reports, opts) {
     domain: DOMAIN,
     grid: opts.grid,
     nQ: opts.nQ,
-    nDir: 7,
+    nDir: P.dirSteps(c.met.windDirSigma),
     sensor,
     modelErrorLn: opts.modelErrorLn,
   });
@@ -351,7 +358,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
 
   for (const stab of stabs) {
-    const cases = buildCases(iops, { stability: stab, terrain: arg('--ground', 'open') });
+    const cases = buildCases(iops, { stability: stab, terrain: arg('--ground', 'open'), meander: { on: true, off: false, auto: undefined }[arg('--meander', 'auto')], dirRule: arg('--dir', 'light') });
     const steady = cases.filter((c) => !c.lightWind);
     const run = {
       cases: cases.length,
