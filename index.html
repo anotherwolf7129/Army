@@ -6,6 +6,8 @@
 <meta name="kma-relay" content="">
 <!-- VWorld map key, tied to the site address it was issued for. Empty: VWorld maps are not offered. -->
 <meta name="vworld-key" content="">
+<!-- Address of a relay that fetches Copernicus elevation tiles (see the blog site). Empty: files only. -->
+<meta name="dem-relay" content="">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Source Tracking Simulator</title>
 <style>
@@ -214,6 +216,8 @@
       </div>
       <div class="buttons"><button id="applyCenter">Set map centre</button><button id="clearGeo">Clear location</button></div>
       <h3>Elevation</h3>
+      <label class="check" id="autoDemRow" hidden><input id="autoDem" type="checkbox"> Load elevation automatically (Copernicus 30 m)</label>
+      <p class="hint" id="autoDemNote" hidden>Sends only the 1° square the map is in, about 110 km across, to this site's server, which fetches it from the public Copernicus collection. Or load a file below, which works offline.</p>
       <label class="filepick"><span>Load an elevation file <small>GeoTIFF or ASCII grid in latitude and longitude, such as a Copernicus GLO-30 tile</small></span>
         <input id="demFile" type="file" accept=".tif,.tiff,.asc,.txt"></label>
       <div class="buttons"><button id="clearDem">Remove elevation</button></div>
@@ -677,7 +681,9 @@
       return;
     }
     const d = state.dem;
-    let text = `${where} Elevation file ${d.name}: ${d.width} × ${d.height} points, ${Math.round(d.min)} to ${Math.round(d.max)} m.`;
+    let text = d.auto
+      ? `${where} Elevation fetched automatically, ${Math.round(d.min)} to ${Math.round(d.max)} m across the 1° square${d.width > 1300 || d.height > 1300 ? 's' : ''} around the map.`
+      : `${where} Elevation file ${d.name}: ${d.width} × ${d.height} points, ${Math.round(d.min)} to ${Math.round(d.max)} m.`;
     if (state.relief) {
       const g = state.relief.grid;
       if (g.missing === g.n * g.n) {
@@ -731,6 +737,7 @@
     $('centerLat').setCustomValidity('');
     setFrame(T.makeFrame(lat, lon, DOMAIN));
     schedule();
+    autoLoadDem();
   }
 
   function setDomain(size) {
@@ -741,6 +748,71 @@
     if (center) setFrame(T.makeFrame(center.centerLat, center.centerLon, size));
     updatePositionInputs();
     newScenario(state.seed); // a test release must sit inside the new map
+    autoLoadDem();
+  }
+
+  // ---- elevation fetched automatically ----------------------------------------
+
+  const DEM_RELAY = (document.querySelector('meta[name=dem-relay]') || {}).content || '';
+  const AUTO_DEM_KEY = 'sourceTracking.autoDem';
+  const demTiles = new Map(); // "lat,lon" -> elevation grid, kept for the session
+  let demRequest = 0;
+
+  if (DEM_RELAY) {
+    $('autoDemRow').hidden = false;
+    $('autoDemNote').hidden = false;
+    try {
+      $('autoDem').checked = localStorage.getItem(AUTO_DEM_KEY) === '1';
+    } catch (e) {
+      /* no storage */
+    }
+  }
+
+  async function fetchDemTile(lat, lon) {
+    const key = `${lat},${lon}`;
+    if (demTiles.has(key)) return demTiles.get(key);
+    const r = await fetch(`${DEM_RELAY}?lat=${lat}&lon=${lon}`);
+    let dem;
+    if (r.status === 404) {
+      // No tile: open sea. Use sea level at the same spacing as land tiles.
+      dem = T.seaTile(lat, lon, 1200);
+    } else if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.error || `The elevation relay answered ${r.status}.`);
+    } else {
+      const meta = JSON.parse(r.headers.get('x-dem-meta') || '{}');
+      dem = T.unpackGrid(meta, new Int16Array(await r.arrayBuffer()));
+    }
+    demTiles.set(key, dem);
+    return dem;
+  }
+
+  // Load the elevation under the map when the switch is on and the map has a
+  // real place. Only the latest request counts if the map moves meanwhile.
+  async function autoLoadDem() {
+    if (!DEM_RELAY || !$('autoDem').checked || !state.frame) return;
+    const id = ++demRequest;
+    const tiles = T.tilesCovering(state.frame);
+    const el = $('demStatus');
+    el.classList.remove('warn');
+    el.textContent = `Fetching elevation for ${tiles.length} 1° square${tiles.length === 1 ? '' : 's'}…`;
+    try {
+      const parts = await Promise.all(tiles.map((t) => fetchDemTile(t.lat, t.lon)));
+      if (id !== demRequest) return;
+      const dem = T.mergeElevation(parts);
+      dem.name = 'Copernicus GLO-30';
+      dem.auto = true;
+      dem.notes = ['Copernicus DEM GLO-30, averaged to about 90 m. Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA.'];
+      state.dem = dem;
+      $('demFile').value = '';
+      refreshRelief();
+      updateDemStatus();
+      if (testing()) regenerate();
+      else schedule();
+    } catch (err) {
+      if (id !== demRequest) return;
+      updateDemStatus(`Could not fetch elevation. ${err.message}${state.dem ? ` Still using ${state.dem.name}.` : ''}`);
+    }
   }
 
   // A made-up incident on synthetic terrain, centred at 0° N 0° E so it cannot
@@ -1974,12 +2046,27 @@
   });
   $('demFile').addEventListener('change', () => {
     const f = $('demFile').files[0];
-    if (f) loadDem(f);
+    if (f) {
+      // A file chosen by hand takes over from automatic elevation.
+      $('autoDem').checked = false;
+      demRequest++;
+      loadDem(f);
+    }
+  });
+  $('autoDem').addEventListener('change', () => {
+    try {
+      localStorage.setItem(AUTO_DEM_KEY, $('autoDem').checked ? '1' : '0');
+    } catch (e) {
+      /* no storage */
+    }
+    if ($('autoDem').checked) autoLoadDem();
   });
   $('terrainWind').addEventListener('change', () => { if (testing()) regenerate(); else schedule(); });
   $('showWind').addEventListener('change', draw);
   $('mixDepth').addEventListener('change', () => { if (testing()) regenerate(); else schedule(); });
   $('clearDem').addEventListener('click', () => {
+    demRequest++;
+    if (state.dem && state.dem.auto) $('autoDem').checked = false;
     state.dem = null;
     state.relief = null;
     $('demFile').value = '';

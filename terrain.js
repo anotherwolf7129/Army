@@ -378,6 +378,120 @@
     return readGeoTIFF(buffer);
   }
 
+  // ---------------------------------------------------------------------------
+  // Compact grids for fetching elevation over the network
+  // ---------------------------------------------------------------------------
+
+  // Average k × k blocks of cells (missing cells are skipped). Copernicus
+  // 30 m tiles become about 90 m, ample for the terrain wind (64 cells over the
+  // map) and a ninth of the size.
+  function downsample(dem, k) {
+    const w = Math.floor(dem.width / k);
+    const h = Math.floor(dem.height / k);
+    const data = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        let s = 0;
+        let n = 0;
+        for (let b = 0; b < k; b++) {
+          const row = (j * k + b) * dem.width + i * k;
+          for (let a = 0; a < k; a++) {
+            const z = dem.data[row + a];
+            if (Number.isFinite(z)) {
+              s += z;
+              n++;
+            }
+          }
+        }
+        data[j * w + i] = n ? s / n : NaN;
+      }
+    }
+    return {
+      width: w,
+      height: h,
+      data,
+      nodata: null,
+      lon0: dem.lon0 + ((k - 1) / 2) * dem.dLon,
+      lat0: dem.lat0 - ((k - 1) / 2) * dem.dLat,
+      dLon: dem.dLon * k,
+      dLat: dem.dLat * k,
+      notes: dem.notes || [],
+    };
+  }
+
+  // Whole metres in 16 bits, -32768 for missing.
+  function packGrid(dem) {
+    const out = new Int16Array(dem.width * dem.height);
+    for (let k = 0; k < out.length; k++) {
+      const z = dem.data[k];
+      out[k] = Number.isFinite(z) ? Math.max(-32767, Math.min(32767, Math.round(z))) : -32768;
+    }
+    return { meta: { width: dem.width, height: dem.height, lon0: dem.lon0, lat0: dem.lat0, dLon: dem.dLon, dLat: dem.dLat }, data: out };
+  }
+
+  function unpackGrid(meta, int16) {
+    const data = new Float32Array(int16.length);
+    for (let k = 0; k < data.length; k++) data[k] = int16[k] === -32768 ? NaN : int16[k];
+    return finish({ ...meta, data, nodata: null, notes: [] });
+  }
+
+  // Sea or no data: a flat grid at sea level over a whole 1° square, used
+  // where the Copernicus collection has no tile because it is all sea.
+  function seaTile(south, west, cellsPerDegree) {
+    const n = cellsPerDegree;
+    const d = 1 / n;
+    return finish({ width: n, height: n, data: new Float32Array(n * n), nodata: null, lon0: west + d / 2, lat0: south + 1 - d / 2, dLon: d, dLat: d, notes: [] });
+  }
+
+  // Join neighbouring grids into one, on the finest grid spacing among them.
+  function mergeElevation(parts) {
+    if (parts.length === 1) return parts[0];
+    const dLon = Math.min(...parts.map((p) => p.dLon));
+    const dLat = Math.min(...parts.map((p) => p.dLat));
+    const west = Math.min(...parts.map((p) => p.bounds.west));
+    const east = Math.max(...parts.map((p) => p.bounds.east));
+    const south = Math.min(...parts.map((p) => p.bounds.south));
+    const north = Math.max(...parts.map((p) => p.bounds.north));
+    const width = Math.round((east - west) / dLon);
+    const height = Math.round((north - south) / dLat);
+    const data = new Float32Array(width * height);
+    const lon0 = west + dLon / 2;
+    const lat0 = north - dLat / 2;
+    for (let j = 0; j < height; j++) {
+      const lat = lat0 - j * dLat;
+      for (let i = 0; i < width; i++) {
+        const lon = lon0 + i * dLon;
+        let z = NaN;
+        for (const p of parts) {
+          if (lat >= p.bounds.south && lat <= p.bounds.north && lon >= p.bounds.west && lon <= p.bounds.east) {
+            z = sample(p, lat, lon);
+            if (Number.isFinite(z)) break;
+          }
+        }
+        data[j * width + i] = z;
+      }
+    }
+    return finish({ width, height, data, nodata: null, lon0, lat0, dLon, dLat, notes: [] });
+  }
+
+  // The 1° squares (south west corners) that a map frame covers.
+  function tilesCovering(frame) {
+    const sw = frame.toLatLon(0, 0);
+    const ne = frame.toLatLon(frame.size, frame.size);
+    const out = [];
+    for (let lat = Math.floor(sw.lat); lat <= Math.floor(ne.lat); lat++) {
+      for (let lon = Math.floor(sw.lon); lon <= Math.floor(ne.lon); lon++) out.push({ lat, lon });
+    }
+    return out;
+  }
+
+  // Name of a Copernicus GLO-30 tile, as in the public AWS collection.
+  function copernicusName(lat, lon) {
+    const ns = lat >= 0 ? `N${String(lat).padStart(2, '0')}` : `S${String(-lat).padStart(2, '0')}`;
+    const ew = lon >= 0 ? `E${String(lon).padStart(3, '0')}` : `W${String(-lon).padStart(3, '0')}`;
+    return `Copernicus_DSM_COG_10_${ns}_00_${ew}_00_DEM`;
+  }
+
   // Bilinear elevation at a latitude and longitude, or NaN outside the data.
   function sample(dem, lat, lon) {
     const fx = (lon - dem.lon0) / dem.dLon;
@@ -496,6 +610,14 @@
   }
 
   return {
+    downsample,
+    packGrid,
+    unpackGrid,
+    seaTile,
+    mergeElevation,
+    tilesCovering,
+    copernicusName,
+    finish,
     readGeoTIFF,
     readAsciiGrid,
     readElevation,
