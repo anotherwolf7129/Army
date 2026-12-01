@@ -15,6 +15,7 @@ on:
       - wind.js
       - stations.js
       - basemap.js
+      - stability.js
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,7 @@ jobs:
               if (e.status !== 422) throw e; // 422: label already exists
             }
 
-            const watched = ['index.html', 'plume-core.js', 'terrain.js', 'wind.js', 'stations.js', 'basemap.js'];
+            const watched = ['index.html', 'plume-core.js', 'terrain.js', 'wind.js', 'stations.js', 'basemap.js', 'stability.js'];
             const commits = context.payload.commits || [];
             const lines = [];
             for (const c of commits) {

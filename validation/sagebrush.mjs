@@ -22,6 +22,11 @@ import { dirname, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const P = require(join(here, '..', 'plume-core.js'));
+const Stab = require(join(here, '..', 'stability.js'));
+
+// Release point, Idaho National Laboratory Grid 3, approximate. Only used for
+// the sun's altitude, where a tenth of a degree makes no difference.
+const SITE = { lat: 43.59, lon: -112.94, utcOffsetHours: -7 }; // MST
 
 // ---------------------------------------------------------------------------
 // Data
@@ -94,6 +99,11 @@ export function stabilityFromSigmaTheta(sig) {
   return 'F';
 }
 
+// Local clock minutes since 1970 from a date like 20131002 and a time like 1430.
+function Stations_time(date, hhmm) {
+  return Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8), +hhmm.slice(0, 2), +hhmm.slice(2, 4)) / 60000;
+}
+
 // Domain coordinates. The release point is placed off the grid lines so the
 // grid cannot land on it by construction.
 const DOMAIN = 8000;
@@ -116,7 +126,18 @@ export function buildCases(iops, { stability = 'solar', height = 10 } = {}) {
       const wd = use2 ? per.wd2 : per.wd10;
       if (!Number.isFinite(ws) || !Number.isFinite(wd)) continue;
       const sig = Number.isFinite(per.sig10) ? per.sig10 : per.sig2;
-      const cls = stability === 'sigma' ? stabilityFromSigmaTheta(sig) : stabilityFromSolar(ws, per.solar);
+      let cls;
+      if (stability === 'sigma') cls = stabilityFromSigmaTheta(sig);
+      else if (stability === 'turner') {
+        // Turner's method with clear sky assumed: these are dry October
+        // afternoons, and the files hold no cloud observations. An assumption.
+        const t = Stations_time(iop.date, per.start);
+        cls = Stab.turner({ lat: SITE.lat, lon: SITE.lon, utcMinutes: t - SITE.utcOffsetHours * 60, windMs: ws, cloud: 0, ceilingM: NaN }).cls;
+      } else if (stability === 'srdt') {
+        // EPA SRDT by day from the measured solar radiation and 10 m wind.
+        const t = Stations_time(iop.date, per.start);
+        cls = Stab.measured({ lat: SITE.lat, lon: SITE.lon, utcMinutes: t - SITE.utcOffsetHours * 60, windMs: ws, cloud: 0, ceilingM: NaN, radiationWm2: per.solar }).cls;
+      } else cls = stabilityFromSolar(ws, per.solar);
       const met = {
         windFrom: wd,
         windSpeed: ws,
@@ -319,7 +340,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     return i > 0 ? process.argv[i + 1] : dflt;
   };
   const jsonOut = arg('--json');
-  const stabs = { solar: ['solar'], sigma: ['sigma'], both: ['solar', 'sigma'] }[arg('--stability', 'both')];
+  const stabs = { solar: ['solar'], sigma: ['sigma'], turner: ['turner'], srdt: ['srdt'], both: ['solar', 'sigma'], all: ['solar', 'sigma', 'turner', 'srdt'] }[arg('--stability', 'both')];
   const me = arg('--model-error');
   const modelErrorLn = me === undefined ? undefined : Number(me);
   const iops = loadSagebrush();
@@ -337,7 +358,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       lightWindCases: cases.length - steady.length,
       forward: { steady: forwardCheck(steady), lightWind: forwardCheck(cases.filter((c) => c.lightWind)) },
     };
-    const label = stab === 'solar' ? 'Pasquill table from solar radiation' : 'sigma theta';
+    const label = { solar: 'Pasquill table from solar radiation', sigma: 'sigma theta', turner: "Turner's method, clear sky assumed", srdt: 'EPA SRDT from measured solar radiation' }[stab];
     table(`Forward, ${label}, wind 2 m/s or more`, run.forward.steady);
     table(`Forward, ${label}, wind under 2 m/s`, run.forward.lightWind);
     {

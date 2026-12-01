@@ -166,6 +166,15 @@ stations are placed by latitude and longitude.
   time is used.
 * While station winds are on, the wind boxes show the wind at the map centre and
   cannot be edited. Untick **Use station winds** to type one again.
+* **Air stability from measured weather.** When KMA synoptic hourly data is
+  loaded (the fetch includes it, or load a `kma_sfctm2.php` file), the page sets
+  the stability class itself. By day it uses measured sunlight and wind (EPA's
+  solar radiation method, SRDT). At night, or when sunlight was not measured, it
+  uses Turner's method from cloud cover, cloud height and the sun's angle. Both
+  are from US EPA, EPA-454/R-99-005, section 6.4. The nearest station within
+  60 km with a report in the last two hours is used, and the page says which and
+  why. Untick **Set air stability from measured cloud and sun** to use the sky
+  setting instead.
 
 * KMA API Hub text output is read as it comes: AWS minute data (`nph-aws2_min`),
   the AWS station list (`stn_inf.php`) and synoptic hourly data
@@ -198,6 +207,7 @@ and the alarm level.
 | `index.html` | The page. Canvas map, controls and report table |
 | `terrain.js` | Elevation reader (GeoTIFF, ASCII grid), local map frame, shaded relief |
 | `wind.js` | Terrain wind (mass-consistent layer), streamlines, plumes that follow them. Starts from one typed wind or from station winds |
+| `stability.js` | Air stability from measured weather: sun position (NOAA), Turner's method and EPA's SRDT method |
 | `basemap.js` | Optional background map tiles (OpenStreetMap, VWorld) placed on the local map frame, and place search |
 | `stations.js` | Reads weather station files (KMA AWS or any table with station, time, wind, position), averages them for the report time and spreads them over the map |
 | `plume-core.js` | Plume model, report likelihoods, grid inference, next detector hint, hazard sampling |
@@ -205,6 +215,7 @@ and the alarm level.
 | `test/terrain.test.js` | Elevation reader tests against synthetic GeoTIFF files in several encodings |
 | `test/wind.test.js` | Terrain wind tests: flat ground, mass conservation, hill, valley, calibration |
 | `test/fixtures/` | The synthetic test files and how they were made |
+| `test/stability.test.js` | Sun position, sunrise and sunset, Turner and SRDT tables, worked cases |
 | `test/basemap.test.js` | Tile numbering, zoom choice, full coverage of the map with no gaps, search result reading |
 | `test/stations.test.js` | Station file reading (EUC-KR, Korean headers, relocation history), averaging, interpolation, and the wind solver with a varying starting wind |
 | `test/validation.test.js` | Fast checks on the field data file and its helpers |

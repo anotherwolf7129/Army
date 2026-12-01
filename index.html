@@ -298,6 +298,8 @@
       <label class="row"><span>Average over <small>minutes up to that time</small></span>
         <select id="wxWindow"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option></select></label>
       <label class="check"><input id="useStations" type="checkbox" checked disabled> Use station winds across the map</label>
+      <label class="check"><input id="useCloud" type="checkbox" checked disabled> Set air stability from measured cloud and sun</label>
+      <p class="hint" id="cloudStatus" hidden></p>
       <div class="buttons"><button id="fetchKma" hidden>Fetch winds from KMA</button><button id="clearWx">Remove station winds</button></div>
       <p class="hint" id="fetchKmaHint" hidden>Fetches every KMA automatic weather station's wind for the time above (KST) through this site's server. The map position is not sent. Source: Korea Meteorological Administration.</p>
       <p class="hint" id="wxStatus">No station winds loaded.</p>
@@ -381,6 +383,7 @@
 <script src="wind.js"></script>
 <script src="stations.js"></script>
 <script src="basemap.js"></script>
+<script src="stability.js"></script>
 <script>
 (function () {
   'use strict';
@@ -435,7 +438,66 @@
     return document.querySelector(`input[name=${name}]:checked`).value;
   }
 
+  // Stability from measured cloud and sun (Turner's method), when KMA hourly
+  // cloud is loaded, a map centre is set and the box is ticked.
+  const CLOUD_RANGE = 60000; // metres from the map centre
+  function measuredStability() {
+    const wx = state.wx;
+    if (!wx || !wx.cloud || !wx.cloud.length || !state.frame || !$('useCloud').checked) return null;
+    const time = Stations.parseTime(($('wxTime').value || '').replace('T', ' '));
+    if (!Number.isFinite(time)) return null;
+    const c = DOMAIN / 2;
+    const centre = state.frame.toLatLon(c, c);
+    // Nearest station with an observed cloud cover, at the latest hour not after the report time.
+    let best = null;
+    for (const o of wx.cloud) {
+      if (!(Number.isFinite(o.cloud) || Number.isFinite(o.radiation)) || !(o.time <= time) || time - o.time > 120) continue;
+      const site = Stations.siteAt(wx.data.sites, o.id, o.time);
+      if (!site) continue;
+      const p = state.frame.toLocal(site.lat, site.lon);
+      const dist = Math.hypot(p.x - c, p.y - c);
+      if (dist > CLOUD_RANGE) continue;
+      if (!best || dist < best.dist - 1 || (Math.abs(dist - best.dist) <= 1 && o.time > best.o.time)) best = { o, site, dist };
+    }
+    if (!best) return { none: true };
+    const wind = Math.max(0, num('windSpeed', 3));
+    // Measured sunlight is the hour ending at the observation, so it is only
+    // used when that hour is the one just before the reports.
+    const radiation = time - best.o.time <= 60 ? best.o.radiation : NaN;
+    const t = Stability.measured({ lat: centre.lat, lon: centre.lon, utcMinutes: time - 9 * 60, windMs: wind, cloud: best.o.cloud, ceilingM: best.o.ceilingM, radiationWm2: radiation });
+    if (!t) return { none: true };
+    return { ...t, station: best.site, obs: best.o, dist: best.dist, wind };
+  }
+
   function syncStability() {
+    const ms = measuredStability();
+    const status = $('cloudStatus');
+    $('useCloud').disabled = !(state.wx && state.wx.cloud && state.wx.cloud.length);
+    $('sky').disabled = !!(ms && !ms.none);
+    if (ms && !ms.none) {
+      if ($('autoStab').checked) $('stability').value = ms.cls;
+      $('stability').disabled = $('autoStab').checked;
+      const ceil = Number.isFinite(ms.obs.ceilingM) ? `lowest cloud ${(ms.obs.ceilingM / 1000).toFixed(1)} km` : 'no cloud base given';
+      const g = ms.turner === 'G' ? ' (Turner G, used as F)' : '';
+      const where = `${ms.station.name || ms.station.id} (${(ms.dist / 1000).toFixed(0)} km, ${Stations.formatTime(ms.obs.time).slice(11)} KST)`;
+      const how =
+        ms.method === 'SRDT'
+          ? `by EPA's solar radiation method: ${ms.why} at ${where}, wind ${ms.wind.toFixed(1)} m/s`
+          : `by Turner's method: ${ms.why}, cloud ${ms.obs.cloud}/10, ${ceil} at ${where}, wind ${ms.wind.toFixed(1)} m/s`;
+      $('stabHint').textContent = `measured: ${ms.cls}${g}`;
+      $('stabHint').parentElement.classList.remove('warn');
+      status.hidden = false;
+      status.classList.remove('warn');
+      status.textContent = `Air stability ${ms.cls}${g} ${how}. The sky setting is not used.`;
+      return;
+    }
+    if (ms && ms.none) {
+      status.hidden = false;
+      status.classList.add('warn');
+      status.textContent = `No station within ${CLOUD_RANGE / 1000} km reported cloud cover or sunlight in the two hours before the report time, so the sky setting is used.`;
+    } else {
+      status.hidden = true;
+    }
     const s = P.suggestStability({ windSpeed: num('windSpeed', 3), condition: $('sky').value });
     if ($('autoStab').checked) $('stability').value = s.cls;
     $('stability').disabled = $('autoStab').checked;
@@ -782,19 +844,22 @@
     el.textContent = 'Reading station files…';
     const tables = [];
     const errors = [];
+    const cloud = [];
     for (const file of files) {
+      const text = Stations.decodeText(await file.arrayBuffer());
+      cloud.push(...Stations.parseCloud(text));
       try {
-        tables.push(Stations.parseTable(Stations.decodeText(await file.arrayBuffer()), file.name));
+        tables.push(Stations.parseTable(text, file.name));
       } catch (err) {
         errors.push(err.message);
       }
     }
-    useStationTables(tables, [...files].map((f) => f.name), errors, true);
+    useStationTables(tables, [...files].map((f) => f.name), errors, true, cloud);
   }
 
   // Put parsed tables into use. `jumpToLatest` moves the report time to the
   // last observation, which suits files but not a fetch for a chosen time.
-  function useStationTables(tables, names, errors, jumpToLatest) {
+  function useStationTables(tables, names, errors, jumpToLatest, cloud = []) {
     const el = $('wxStatus');
     if (!tables.length) {
       el.classList.add('warn');
@@ -809,7 +874,7 @@
       for (const o of data.observations) if (Number.isFinite(o.time) && o.time > latest) latest = o.time;
       if (Number.isFinite(latest)) $('wxTime').value = Stations.formatTime(latest).replace(' ', 'T');
     }
-    state.wx = { data };
+    state.wx = { data, cloud };
     $('useStations').checked = true;
     refreshStations();
     if (testing()) regenerate();
@@ -839,7 +904,7 @@
       const j = await r.json().catch(() => ({ error: `The relay answered ${r.status}.` }));
       if (!r.ok || j.error) throw new Error(j.error || `The relay answered ${r.status}.`);
       const tables = [Stations.parseTable(j.observations, 'KMA observations'), Stations.parseTable(j.stations, 'KMA station list')];
-      useStationTables(tables, [`KMA automatic weather stations, ${Stations.formatTime(Stations.parseTime(j.tm1))} to ${Stations.formatTime(Stations.parseTime(j.tm2))} KST`], [], false);
+      useStationTables(tables, [`KMA automatic weather stations, ${Stations.formatTime(Stations.parseTime(j.tm1))} to ${Stations.formatTime(Stations.parseTime(j.tm2))} KST`], [], false, Stations.parseCloud(j.cloud || ''));
     } catch (err) {
       el.classList.add('warn');
       el.textContent = `Could not fetch KMA winds. ${err.message}` + (state.wx ? ' Still using the station winds loaded before.' : '');
@@ -859,6 +924,7 @@
       el.textContent = 'No station winds loaded.';
       list.hidden = true;
       updateWindInputs();
+      syncStability();
       return;
     }
     const time = Stations.parseTime(($('wxTime').value || '').replace('T', ' '));
@@ -954,6 +1020,7 @@
     $('wxListHint').hidden = !rows.length;
     wx.key = `${wx.data.files.join('+')}|${time}|${win}|${wx.used.map((u) => u.id).join(',')}`;
     updateWindInputs();
+    syncStability();
   }
 
   // With station winds on, the typed wind shows the wind at the map centre
@@ -1864,7 +1931,7 @@
     const files = $('wxFile').files;
     if (files.length) loadStationFiles(files);
   });
-  for (const id of ['wxTime', 'wxWindow', 'useStations']) {
+  for (const id of ['wxTime', 'wxWindow', 'useStations', 'useCloud']) {
     $(id).addEventListener('change', () => {
       refreshStations();
       if (testing()) regenerate();
