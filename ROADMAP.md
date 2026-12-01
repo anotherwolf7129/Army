@@ -97,7 +97,19 @@ Real incidents are often a puff, and reports arrive over time. Model releases
 that start and stop, use report times, and estimate when the release happened as
 well as where.
 
-**Check.** The simulated test mode recovers start time as well as position.
+**Done in the model, checked only on simulated data.** Reports carry times, and
+the start and length of the release are left unknown and worked out with the
+source (Palazzi et al. 1982 for a release of finite length). In simulation the
+90% area held the source in 93 to 100% of cases, against 47% for the steady
+model after a 20 minute release, and the start range held the true start in
+70 to 100%. On Project Sagebrush, whose releases ran steadily for hours, timing
+left the steady wind results unchanged but widened the light wind ones, so with
+the length unknown the page waits until the reports span 5 minutes. See
+[validation/README.md](validation/README.md#release-timing).
+
+**Still to do.** A public trial with short releases and detector reports over
+time, to test the physics and the 25% travel time error assumed. Readings that
+average over a period (bag samplers, some detectors) are treated as a snapshot.
 
 ## 5. Validation against real field data (started)
 

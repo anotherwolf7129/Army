@@ -224,10 +224,69 @@
     return c * 1000;
   }
 
+  // ---------------------------------------------------------------------------
+  // Release timing
+  // ---------------------------------------------------------------------------
+
+  // A release that runs from `start` to `end` (seconds on the reports' clock,
+  // end may be Infinity for a leak still going) reaches a point after the
+  // travel time T. Following Palazzi et al. (1982, Atmospheric Environment
+  // 16, 2785), the share of the steady concentration present at time t is
+  //   f = Phi((t - start - T) / sT) - Phi((t - end - T) / sT)
+  // which is 1 inside a long release and the Gaussian puff for a short one.
+  // sT is the spread in arrival time. It holds the along-wind spread of the
+  // cloud, taken equal to the crosswind spread as puff models usually do,
+  // plus an error in the travel time from the wind speed, taken as 25%
+  // (an assumption, checked in validation/README.md), plus rel.jitter, the
+  // spacing of the start time grid used by infer().
+  const SPEED_ERR = 0.25;
+
+  function timeSpread(T, sx, u) {
+    const a = sx / Math.max(u, 0.1);
+    const b = SPEED_ERR * T;
+    return Math.sqrt(a * a + b * b);
+  }
+
+  function releaseFraction(t, rel, T, sT) {
+    if (!rel || !Number.isFinite(t)) return 1;
+    const s = Math.max(1, Math.sqrt(sT * sT + (rel.jitter || 0) ** 2));
+    const a = normCdf((t - rel.start - T) / s);
+    const b = Number.isFinite(rel.end) ? normCdf((t - rel.end - T) / s) : 0;
+    return a > b ? a - b : 0;
+  }
+
+  // Sum of an evaluator's parts at time t.
+  function timedValue(parts, t, rel) {
+    let c = 0;
+    for (const q of parts) if (q.c > 0) c += q.c * releaseFraction(t, rel, q.T, q.sT);
+    return c;
+  }
+
+  // How far back a release may have started, by default: long enough for the
+  // cloud to cross the whole map diagonally at the wind speed, and never
+  // less than an hour. In light wind the cloud is slow, and a short window
+  // would rule out distant sources that simply took longer to arrive.
+  function defaultLookback(domain, windSpeed) {
+    return Math.max(3600, (domain * Math.SQRT2) / Math.max(windSpeed, MIN_WIND));
+  }
+
+  // Start times for infer(): k evenly spaced times ending at `latest`, going
+  // back `lookback` seconds. Each stands for its share of that window, which
+  // rel.jitter accounts for.
+  function releaseStarts(latest, lookback, k = 12) {
+    const step = lookback / k;
+    const starts = [];
+    for (let i = 0; i < k; i++) starts.push(latest - lookback + step * (i + 0.5));
+    return { starts, jitter: step / Math.sqrt(12) };
+  }
+
   // A transport turns a source into concentrations. This one is the straight
   // plume on flat ground. wind.js provides one that follows terrain. Both offer
-  //   source(src, offsetDeg) -> { at(p), centerline(down) }
-  // where offsetDeg turns the reported wind.
+  //   source(src, offsetDeg) -> { at(p, rel), parts(p), centerline(down) }
+  // where offsetDeg turns the reported wind. parts(p) lists the pieces of the
+  // steady concentration with their travel times, { c, T, sT }, and at(p, rel)
+  // applies a release time window rel = { start, end } at report time p.t.
+  // Without rel or p.t, at() is the steady plume.
   function flatTransport(met) {
     const sig = sigmaFunctions(met.stability, met.terrain);
     const H = met.releaseHeight || 0;
@@ -246,13 +305,29 @@
       met,
       source(src, off = 0) {
         const v = vecFor(off);
+        const u = Math.max(met.windSpeed, MIN_WIND);
+        const sv = Math.max(SIGMA_V_MIN, met.sigmaV || 0);
+        const uR = Math.sqrt(Math.max(0, met.windSpeed || 0) ** 2 + 2 * sv * sv);
+        const parts = (p) => {
+          const rx = p.x - src.x;
+          const ry = p.y - src.y;
+          const down = rx * v.dx + ry * v.dy;
+          const coherent = plumeValue(src.q, down, rx * v.cx + ry * v.cy, met.windSpeed, sig, H);
+          const T = down > 0 ? down / u : 0;
+          const out = [{ c: (1 - F) * coherent, T, sT: down > 0 ? timeSpread(T, sig.y(down), u) : 1 }];
+          if (F > 0) {
+            const r = Math.hypot(rx, ry);
+            const TR = r / uR;
+            out.push({ c: F * randomPlumeValue(src.q, r, met, sig, H, down), T: TR, sT: r > 0 ? timeSpread(TR, sig.y(r), uR) : 1 });
+          }
+          return out;
+        };
         return {
-          at(p) {
-            const rx = p.x - src.x;
-            const ry = p.y - src.y;
-            const down = rx * v.dx + ry * v.dy;
-            const coherent = plumeValue(src.q, down, rx * v.cx + ry * v.cy, met.windSpeed, sig, H);
-            return F > 0 ? (1 - F) * coherent + F * randomPlumeValue(src.q, Math.hypot(rx, ry), met, sig, H, down) : coherent;
+          parts,
+          at(p, rel) {
+            const ps = parts(p);
+            if (!rel || !Number.isFinite(p.t)) return ps.length === 1 ? ps[0].c : ps[0].c + ps[1].c;
+            return timedValue(ps, p.t, rel);
           },
           centerline(down) {
             return { x: src.x + down * v.dx, y: src.y + down * v.dy, nx: v.cx, ny: v.cy };
@@ -368,7 +443,19 @@
       const cross = gaussian(rng) * sig.y(down);
       const p = { x: cl.x + cross * cl.nx, y: cl.y + cross * cl.ny };
       if (p.x < 0 || p.y < 0 || p.x > domain || p.y > domain) continue;
-      if (ev.at(p) >= factor * threshold) return p;
+      if (ev.at(p) >= factor * threshold) {
+        // With a timed release, the alarm sounds when the cloud first gets
+        // there at that level, checked every 30 s for up to 3 hours.
+        const rel = scenario.release;
+        if (rel) {
+          const parts = ev.parts(p);
+          for (let t = rel.start; t <= rel.start + 3 * 3600; t += 30) {
+            if (timedValue(parts, t, rel) >= factor * threshold) return { ...p, t };
+          }
+          continue;
+        }
+        return p;
+      }
     }
     return null;
   }
@@ -381,24 +468,63 @@
   function simulateReport(scenario, met, p, kind, opts, rng) {
     const sensor = { ...DEFAULT_SENSOR, ...(opts.sensor || {}) };
     const tr = opts.transport || flatTransport(met);
-    const c = tr.source(scenario.source, scenario.windOffset).at(p);
+    const c = tr.source(scenario.source, scenario.windOffset).at(p, scenario.release);
+    const t = Number.isFinite(p.t) ? { t: p.t } : {};
     if (kind === 'reading') {
       const noisy = (c + sensor.floor) * Math.exp(sensor.sigmaLn * gaussian(rng)) - sensor.floor;
-      return { x: p.x, y: p.y, kind, value: Math.max(0, noisy) };
+      return { x: p.x, y: p.y, ...t, kind, value: Math.max(0, noisy) };
     }
-    if (opts.confirmed) return { x: p.x, y: p.y, kind, detected: true, threshold: opts.threshold, confirmed: true };
+    if (opts.confirmed) return { x: p.x, y: p.y, ...t, kind, detected: true, threshold: opts.threshold, confirmed: true };
     const pd = detectProbability(c, opts.threshold, sensor);
-    return { x: p.x, y: p.y, kind, detected: rng() < pd, threshold: opts.threshold };
+    return { x: p.x, y: p.y, ...t, kind, detected: rng() < pd, threshold: opts.threshold };
   }
 
   // ---------------------------------------------------------------------------
   // Inference
   // ---------------------------------------------------------------------------
 
-  // Grid posterior over source position (x, y), release rate q and wind
-  // direction error. Uniform prior on position, log-uniform on q, normal on
-  // the wind error. Wind speed, stability and release height are taken as
-  // known from the met report.
+  // Grid posterior over source position (x, y), release rate q, wind
+  // direction error and, when the reports carry times (p.t, seconds), the
+  // release start time. Uniform prior on position and start, log-uniform on
+  // q, normal on the wind error. Wind speed, stability and release height are
+  // taken as known from the met report.
+  //
+  // opts.release, used only if some report has a time:
+  //   { starts: [seconds], jitter: seconds, durations: [seconds or Infinity] }
+  // with starts and jitter from releaseStarts(). Every start is paired with
+  // every duration. Infinity is a leak still going; for a finite one, q is
+  // its rate while it lasted. A single `duration` may be given instead.
+  //
+  // Wind error, start and duration together form the "variants". The
+  // posterior keeps a weight per (cell, variant) and, when small enough, the
+  // full spread over q (see FULL_JOINT_MAX).
+  const LL_STEP = 0.05; // ln units between likelihood table entries
+  const LL_MIN = Math.log(1e-10);
+  const LL_MAX = Math.log(1e7);
+
+  // Log likelihood of one report as a function of ln(concentration), as a
+  // table, since the inner loop evaluates it hundreds of millions of times.
+  function likelihoodTable(report, sensor) {
+    const n = Math.ceil((LL_MAX - LL_MIN) / LL_STEP) + 1;
+    const tbl = new Float64Array(n);
+    for (let i = 0; i < n; i++) tbl[i] = logLikelihood(report, Math.exp(LL_MIN + i * LL_STEP), sensor);
+    return { tbl, zero: logLikelihood(report, 0, sensor), n };
+  }
+
+  function lookup(t, lnc) {
+    if (!(lnc > LL_MIN)) return t.zero;
+    const f = (lnc - LL_MIN) / LL_STEP;
+    const i = f | 0;
+    if (i >= t.n - 1) return t.tbl[t.n - 1];
+    const w = f - i;
+    return t.tbl[i] + w * (t.tbl[i + 1] - t.tbl[i]);
+  }
+
+  // Above this many (cell, variant, rate) entries the full joint is not
+  // kept. Each (cell, variant) then keeps its total weight and the mean and
+  // spread of ln(rate), and draws of the rate use a log-normal.
+  const FULL_JOINT_MAX = 4e6;
+
   function infer(reports, met, opts = {}) {
     const domain = opts.domain || 8000;
     const n = opts.grid || 80;
@@ -416,8 +542,10 @@
 
     const cell = domain / n;
     const qs = new Float64Array(nQ);
+    const lnq = new Float64Array(nQ);
     for (let m = 0; m < nQ; m++) {
       qs[m] = qMin * Math.pow(qMax / qMin, nQ === 1 ? 0 : m / (nQ - 1));
+      lnq[m] = Math.log(qs[m]);
     }
 
     const dirs = [];
@@ -428,12 +556,57 @@
       dirLogPrior.push(nDir === 1 ? 0 : -0.5 * (off / dirSigma) ** 2);
     }
 
+    // Release windows, only when timing is asked for and reports are timed.
+    // Every start is paired with every duration, equally likely beforehand.
+    const timed = reports.some((r) => Number.isFinite(r.t));
+    const relOpt = opts.release && timed && opts.release.starts && opts.release.starts.length ? opts.release : null;
+    const durations = relOpt ? relOpt.durations || [relOpt.duration === undefined ? Infinity : relOpt.duration] : [Infinity];
+    const rels = [];
+    if (relOpt) {
+      for (let k = 0; k < relOpt.starts.length; k++) {
+        for (let d = 0; d < durations.length; d++) {
+          const t0 = relOpt.starts[k];
+          rels.push({ start: t0, end: t0 + durations[d], jitter: relOpt.jitter || 0, startIdx: k, durIdx: d });
+        }
+      }
+    } else rels.push(null);
+    const K = rels.length;
+
+    const variants = [];
+    for (let j = 0; j < nDir; j++) for (let k = 0; k < K; k++) variants.push({ off: dirs[j], rel: rels[k], dir: j, logPrior: dirLogPrior[j] });
+    const V = variants.length;
+
     const transport = opts.transport || flatTransport(met);
     const R = reports.length;
-    const k = new Float64Array(R);
+    const tables = reports.map((r) => likelihoodTable(r, sensor));
+    const times = reports.map((r) => r.t);
+    const lnk = new Float64Array(R);
     const N = n * n;
-    const logw = new Float64Array(N * nDir * nQ);
-    let maxLog = -Infinity;
+    const full = N * V * nQ <= FULL_JOINT_MAX;
+    const joint = full ? new Float32Array(N * V * nQ) : null;
+    // Per (cell, variant): log of total weight, and moments of ln q.
+    const lw = new Float64Array(N * V);
+    const muQ = full ? null : new Float32Array(N * V);
+    const sdQ = full ? null : new Float32Array(N * V);
+    // Rate and amount marginals, accumulated against a moving reference G.
+    let G = -Infinity;
+    const qAcc = new Float64Array(nQ);
+    const AMT_STEP = 0.1;
+    const finiteDur = durations.filter(Number.isFinite);
+    const amtLo = finiteDur.length ? Math.log(qMin * Math.min(...finiteDur)) : 0;
+    const amtBins = finiteDur.length ? Math.ceil((Math.log(qMax * Math.max(...finiteDur)) - amtLo) / AMT_STEP) + 1 : 0;
+    const amtAcc = new Float64Array(amtBins);
+    const rescale = (L) => {
+      if (L <= G) return;
+      if (G > -Infinity) {
+        const f = Math.exp(G - L);
+        for (let m = 0; m < nQ; m++) qAcc[m] *= f;
+        for (let b = 0; b < amtBins; b++) amtAcc[b] *= f;
+      }
+      G = L;
+    };
+    let best = { ll: -Infinity, i: 0, vi: 0, m: 0 };
+    const llq = new Float64Array(nQ);
 
     for (let iy = 0; iy < n; iy++) {
       for (let ix = 0; ix < n; ix++) {
@@ -441,56 +614,114 @@
         const i = iy * n + ix;
         for (let j = 0; j < nDir; j++) {
           const ev = transport.source(src, dirs[j]);
-          for (let r = 0; r < R; r++) k[r] = ev.at(reports[r]);
-          const base = (i * nDir + j) * nQ;
-          for (let m = 0; m < nQ; m++) {
-            let ll = dirLogPrior[j];
-            for (let r = 0; r < R; r++) ll += logLikelihood(reports[r], qs[m] * k[r], sensor);
-            logw[base + m] = ll;
-            if (ll > maxLog) maxLog = ll;
+          const parts = reports.map((r) => ev.parts(r));
+          for (let k = 0; k < K; k++) {
+            const vi = j * K + k;
+            const rel = rels[k];
+            for (let r = 0; r < R; r++) {
+              const c = rel ? timedValue(parts[r], times[r], rel) : parts[r].reduce((a, q) => a + q.c, 0);
+              lnk[r] = c > 0 ? Math.log(c) : -Infinity;
+            }
+            const prior = dirLogPrior[j];
+            let L = -Infinity;
+            let mArg = 0;
+            for (let m = 0; m < nQ; m++) {
+              let ll = prior;
+              const lq = lnq[m];
+              for (let r = 0; r < R; r++) ll += lookup(tables[r], lnk[r] + lq);
+              llq[m] = ll;
+              if (ll > L) {
+                L = ll;
+                mArg = m;
+              }
+            }
+            if (L > best.ll) best = { ll: L, i, vi, m: mArg };
+            let S = 0;
+            let s1 = 0;
+            let s2 = 0;
+            for (let m = 0; m < nQ; m++) {
+              const w = Math.exp(llq[m] - L);
+              llq[m] = w;
+              S += w;
+              s1 += w * lnq[m];
+              s2 += w * lnq[m] * lnq[m];
+            }
+            const idx = i * V + vi;
+            lw[idx] = L + Math.log(S);
+            if (full) {
+              const base = idx * nQ;
+              for (let m = 0; m < nQ; m++) joint[base + m] = llq[m] / S;
+            } else {
+              const mu = s1 / S;
+              muQ[idx] = mu;
+              sdQ[idx] = Math.sqrt(Math.max(0, s2 / S - mu * mu));
+            }
+            // Marginals of rate and, for releases that stopped, amount.
+            rescale(L);
+            const f = Math.exp(L - G);
+            if (f > 1e-30) {
+              for (let m = 0; m < nQ; m++) qAcc[m] += f * llq[m];
+              if (rel && Number.isFinite(durations[rel.durIdx])) {
+                const lnD = Math.log(durations[rel.durIdx]);
+                for (let m = 0; m < nQ; m++) {
+                  const b = Math.round((lnq[m] + lnD - amtLo) / AMT_STEP);
+                  if (b >= 0 && b < amtBins) amtAcc[b] += f * llq[m];
+                }
+              }
+            }
           }
         }
       }
     }
 
-    // Normalise into joint weights and marginals.
-    // Reports that the best explanation cannot account for.
-    let mapIdx = 0;
-    for (let t = 1; t < logw.length; t++) if (logw[t] > logw[mapIdx]) mapIdx = t;
+    // Reports that the single best explanation cannot account for.
     const misfit = [];
     {
-      const m = mapIdx % nQ;
-      const j = Math.floor(mapIdx / nQ) % nDir;
-      const i = Math.floor(mapIdx / (nQ * nDir));
-      const src = { x: ((i % n) + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell, q: qs[m] };
-      const ev = transport.source(src, dirs[j]);
+      const v = variants[best.vi];
+      const src = { x: ((best.i % n) + 0.5) * cell, y: (Math.floor(best.i / n) + 0.5) * cell, q: qs[best.m] };
+      const ev = transport.source(src, v.off);
       for (let r = 0; r < R; r++) {
-        const ll = logLikelihood(reports[r], ev.at(reports[r]), sensor);
+        const ll = logLikelihood(reports[r], ev.at(reports[r], v.rel), sensor);
         if (ll < MISFIT_LOG[reports[r].kind === 'reading' ? 'reading' : 'binary']) misfit.push(r);
       }
     }
 
-    const w = new Float64Array(logw.length);
+    // Normalise the (cell, variant) weights and form marginals.
+    let maxLw = -Infinity;
+    for (let t = 0; t < lw.length; t++) if (lw[t] > maxLw) maxLw = lw[t];
+    const vw = new Float32Array(N * V);
     let total = 0;
-    for (let t = 0; t < w.length; t++) {
-      w[t] = Math.exp(logw[t] - maxLog);
-      total += w[t];
+    for (let t = 0; t < lw.length; t++) {
+      const w = Math.exp(lw[t] - maxLw);
+      vw[t] = w;
+      total += w;
     }
     const pos = new Float64Array(N);
-    const qPost = new Float64Array(nQ);
+    const nStarts = relOpt ? relOpt.starts.length : 1;
+    const startPost = new Float64Array(nStarts);
+    const durPost = new Float64Array(durations.length);
+    // Chance the release is still running at the latest report time.
+    const nowT = timed ? Math.max(...times.filter(Number.isFinite)) : NaN;
+    let pGoing = 0;
     for (let i = 0; i < N; i++) {
-      let s = 0;
-      for (let j = 0; j < nDir; j++) {
-        const base = (i * nDir + j) * nQ;
-        for (let m = 0; m < nQ; m++) {
-          const v = w[base + m] / total;
-          w[base + m] = v;
-          s += v;
-          qPost[m] += v;
+      let sc = 0;
+      for (let vi = 0; vi < V; vi++) {
+        const w = vw[i * V + vi] / total;
+        vw[i * V + vi] = w;
+        sc += w;
+        const rel = variants[vi].rel;
+        if (rel) {
+          startPost[rel.startIdx] += w;
+          durPost[rel.durIdx] += w;
+          if (rel.end > nowT) pGoing += w;
         }
       }
-      pos[i] = s;
+      pos[i] = sc;
     }
+    const cellMass = Float64Array.from(pos);
+    let qSum = 0;
+    for (let m = 0; m < nQ; m++) qSum += qAcc[m];
+    const qPost = qAcc.map((v) => v / qSum);
 
     // The true source can sit anywhere inside its cell, and detector positions
     // are never exact. Spread the location answer by that much so a very tight
@@ -499,8 +730,8 @@
     if (blur > 0) gaussianBlur(pos, n, blur / cell);
 
     // Most probable cell and credible regions.
-    let best = 0;
-    for (let i = 1; i < N; i++) if (pos[i] > pos[best]) best = i;
+    let top = 0;
+    for (let i = 1; i < N; i++) if (pos[i] > pos[top]) top = i;
     const order = Array.from(pos.keys()).sort((a, b) => pos[b] - pos[a]);
     const levels = {};
     for (const level of [0.5, 0.9]) {
@@ -524,24 +755,108 @@
       my += pos[i] * (Math.floor(i / n) + 0.5) * cell;
     }
 
+    let timing = null;
+    if (relOpt) {
+      const starts = relOpt.starts;
+      const quant = (p) => {
+        let acc = 0;
+        for (let k = 0; k < nStarts; k++) {
+          acc += startPost[k];
+          if (acc >= p) return starts[k];
+        }
+        return starts[nStarts - 1];
+      };
+      let amount = null;
+      const amtMass = amtAcc.reduce((a, b) => a + b, 0);
+      if (amtMass > 0) {
+        const q = (p) => {
+          let acc = 0;
+          for (let b = 0; b < amtBins; b++) {
+            acc += amtAcc[b];
+            if (acc >= p * amtMass) return Math.exp(amtLo + b * AMT_STEP);
+          }
+          return Math.exp(amtLo + (amtBins - 1) * AMT_STEP);
+        };
+        amount = { p05: q(0.05), median: q(0.5), p95: q(0.95) };
+      }
+      timing = {
+        durations,
+        durationPosterior: durPost,
+        starts,
+        jitter: relOpt.jitter || 0,
+        posterior: startPost,
+        start: { p05: quant(0.05), p50: quant(0.5), p95: quant(0.95) },
+        stillGoing: pGoing,
+        // Total released (g), counting only the explanations where it has stopped.
+        amount,
+      };
+    }
+
     return {
       n,
       cell,
       domain,
       sensor,
       posterior: pos,
-      joint: w,
+      cellMass,
+      variantWeights: vw,
+      joint,
+      muQ,
+      sdQ,
       qs,
       dirs,
+      variants,
       qPosterior: qPost,
       q: quantilesLog(qs, qPost),
-      best: { x: ((best % n) + 0.5) * cell, y: (Math.floor(best / n) + 0.5) * cell },
+      timing,
+      now: timed ? Math.max(...times.filter(Number.isFinite)) : null,
+      best: { x: ((top % n) + 0.5) * cell, y: (Math.floor(top / n) + 0.5) * cell },
       mean: { x: mx, y: my },
       levels,
       misfit,
       met,
       transport,
     };
+  }
+
+  // Draw one (cell, variant, rate) from the posterior: the cell from the
+  // unblurred cell weights, the variant within it, then the rate.
+  function makeSampler(result) {
+    const { cellMass, variantWeights, joint, muQ, sdQ, qs, variants, n, cell } = result;
+    const nQ = qs.length;
+    const V = variants.length;
+    const cdf = new Float64Array(cellMass.length);
+    let acc = 0;
+    for (let i = 0; i < cellMass.length; i++) {
+      acc += cellMass[i];
+      cdf[i] = acc;
+    }
+    const lnLo = Math.log(qs[0]);
+    const lnHi = Math.log(qs[nQ - 1]);
+    const pickCell = (u) => sampleIndex(cdf, 0, cdf.length, u * acc);
+    const within = (i, rng) => {
+      let target = rng() * cellMass[i];
+      let vi = 0;
+      for (; vi < V - 1; vi++) {
+        target -= variantWeights[i * V + vi];
+        if (target <= 0) break;
+      }
+      const idx = i * V + vi;
+      let q;
+      if (joint) {
+        let u = rng();
+        let m = 0;
+        for (; m < nQ - 1; m++) {
+          u -= joint[idx * nQ + m];
+          if (u <= 0) break;
+        }
+        q = qs[m];
+      } else {
+        q = Math.exp(Math.min(lnHi, Math.max(lnLo, muQ[idx] + sdQ[idx] * gaussian(rng))));
+      }
+      return { src: { x: ((i % n) + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell, q }, variant: variants[vi] };
+    };
+    return { pickCell, within, draw: (rng) => within(pickCell(rng()), rng) };
   }
 
   // Separable Gaussian blur of an n × n grid in place, keeping its total.
@@ -603,35 +918,29 @@
 
   // Probability, per map cell, that concentration exceeds `threshold` mg/m^3,
   // drawing sources from the posterior. This is the downwind warning area that
-  // follows from the source estimate.
-  function hazardProbability(result, threshold, samples, rng) {
-    const { n, cell, joint, qs, dirs, transport } = result;
-    const nDir = dirs.length;
-    const nQ = qs.length;
-    const cdf = new Float64Array(joint.length);
-    let acc = 0;
-    for (let t = 0; t < joint.length; t++) {
-      acc += joint[t];
-      cdf[t] = acc;
-    }
+  // follows from the source estimate. With a timed release, opts.times lists
+  // the moments to check (seconds); a cell counts if it is over at any of them.
+  function hazardProbability(result, threshold, samples, rng, opts = {}) {
+    const { n, cell, transport } = result;
+    const sampler = makeSampler(result);
+    const times = result.timing ? opts.times || [result.now] : [null];
     const hits = new Float64Array(n * n);
     for (let s = 0; s < samples; s++) {
-      const u = rng() * acc;
-      let lo = 0;
-      let hi = cdf.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (cdf[mid] < u) lo = mid + 1;
-        else hi = mid;
-      }
-      const m = lo % nQ;
-      const j = Math.floor(lo / nQ) % nDir;
-      const i = Math.floor(lo / (nQ * nDir));
-      const src = { x: ((i % n) + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell, q: qs[m] };
-      const ev = transport.source(src, dirs[j]);
+      const { src, variant } = sampler.draw(rng);
+      const ev = transport.source(src, variant.off);
       for (let c = 0; c < n * n; c++) {
         const p = { x: ((c % n) + 0.5) * cell, y: (Math.floor(c / n) + 0.5) * cell };
-        if (ev.at(p) > threshold) hits[c] += 1;
+        if (!variant.rel) {
+          if (ev.at(p) > threshold) hits[c] += 1;
+          continue;
+        }
+        const parts = ev.parts(p);
+        for (const t of times) {
+          if (timedValue(parts, t, variant.rel) > threshold) {
+            hits[c] += 1;
+            break;
+          }
+        }
       }
     }
     for (let c = 0; c < hits.length; c++) hits[c] /= samples;
@@ -690,7 +999,9 @@
   //
   // Returns candidates on a coarse grid and the top picks, spread apart.
   function suggestNext(result, opts, rng) {
-    const { n, cell, domain, joint, qs, dirs, posterior, sensor, transport } = result;
+    const { domain, posterior, sensor, transport } = result;
+    // A new report would be taken at opts.t (seconds), by default the latest report time.
+    const tNew = result.timing ? (Number.isFinite(opts.t) ? opts.t : result.now) : undefined;
     const kind = opts.kind || 'binary';
     const threshold = opts.threshold || 0.1;
     const nLoc = opts.locations || 150;
@@ -699,36 +1010,15 @@
     const top = opts.top || 3;
     const minGap = opts.minGap || domain / 8;
     const exclude = opts.exclude || [];
-    const nDir = dirs.length;
-    const nQ = qs.length;
-    const block = nDir * nQ;
-
-    // Sample locations, then rate and wind within each location.
-    const posCdf = new Float64Array(posterior.length);
-    let acc = 0;
-    for (let i = 0; i < posterior.length; i++) {
-      acc += posterior[i];
-      posCdf[i] = acc;
-    }
-    const jointCdf = new Float64Array(joint.length);
-    acc = 0;
-    for (let t = 0; t < joint.length; t++) {
-      acc += joint[t];
-      jointCdf[t] = acc;
-    }
-    const samples = []; // [ [ {src, j}, ... perLoc ], ... nLoc ]
+    // Sample locations, then rate, wind and start within each location.
+    const sampler = makeSampler(result);
+    const samples = []; // [ [ { ev, rel }, ... perLoc ], ... nLoc ]
     for (let s = 0; s < nLoc; s++) {
-      const i = sampleIndex(posCdf, 0, posCdf.length, rng() * posCdf[posCdf.length - 1]);
-      const lo = i * block;
-      const base = lo > 0 ? jointCdf[lo - 1] : 0;
-      const span = jointCdf[lo + block - 1] - base;
-      const x = ((i % n) + 0.5) * cell;
-      const y = (Math.floor(i / n) + 0.5) * cell;
+      const i = sampler.pickCell(rng());
       const inner = [];
       for (let k = 0; k < perLoc; k++) {
-        const t = sampleIndex(jointCdf, lo, lo + block, base + rng() * span);
-        const off = t - lo;
-        inner.push(transport.source({ x, y, q: qs[off % nQ] }, dirs[Math.floor(off / nQ)]));
+        const { src, variant } = sampler.within(i, rng);
+        inner.push({ ev: transport.source(src, variant.off), rel: variant.rel });
       }
       samples.push(inner);
     }
@@ -741,13 +1031,13 @@
     const info = new Float64Array(g * g);
     for (let cy = 0; cy < g; cy++) {
       for (let cx = 0; cx < g; cx++) {
-        const p = { x: (cx + 0.5) * step, y: (cy + 0.5) * step };
+        const p = { x: (cx + 0.5) * step, y: (cy + 0.5) * step, t: tNew };
         pAll.fill(0);
         let hCond = 0;
         for (const inner of samples) {
           pLoc.fill(0);
-          for (const ev of inner) {
-            const c = ev.at(p);
+          for (const { ev, rel } of inner) {
+            const c = ev.at(p, rel);
             outcomeProbs(c, kind, threshold, sensor, pOne);
             for (let b = 0; b < K; b++) pLoc[b] += pOne[b] / inner.length;
           }
@@ -784,6 +1074,13 @@
     DEFAULT_SENSOR,
     MODEL_ERROR_LN,
     LIGHT_WIND,
+    SPEED_ERR,
+    timeSpread,
+    releaseFraction,
+    timedValue,
+    releaseStarts,
+    defaultLookback,
+    makeSampler,
     lightWindDirSigma,
     dirSteps,
     SIGMA_V_MIN,

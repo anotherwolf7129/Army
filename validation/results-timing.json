@@ -1,0 +1,285 @@
+{
+  "note": "Simulated truth from the model itself. Tests method, not physics.",
+  "met": {
+    "windFrom": 250,
+    "windSpeed": 3,
+    "stability": "D",
+    "terrain": "urban",
+    "releaseHeight": 0,
+    "windDirSigma": 10
+  },
+  "runs": {
+    "early 1 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 368,
+        "coverage90": 1,
+        "medianArea90Km2": 5.4
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 300,
+        "coverage90": 1,
+        "medianArea90Km2": 6.3,
+        "startCoverage90": 1,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early 1 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 259,
+        "coverage90": 1,
+        "medianArea90Km2": 7.7
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 294,
+        "coverage90": 1,
+        "medianArea90Km2": 8.1,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early 5 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 436,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 7.5
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 432,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.3,
+        "startCoverage90": 1,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early 5 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 746,
+        "coverage90": 1,
+        "medianArea90Km2": 8.3
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 694,
+        "coverage90": 1,
+        "medianArea90Km2": 9,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early 20 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 654,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 7.4
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 432,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.3,
+        "startCoverage90": 1,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early 20 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 1143,
+        "coverage90": 1,
+        "medianArea90Km2": 8.5
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 1031,
+        "coverage90": 1,
+        "medianArea90Km2": 9.3,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early still going reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 654,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 7.4
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 432,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.3,
+        "startCoverage90": 1,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "early still going binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 1143,
+        "coverage90": 1,
+        "medianArea90Km2": 8.5
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 1031,
+        "coverage90": 1,
+        "medianArea90Km2": 9.3,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 0,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 1 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 524,
+        "coverage90": 1,
+        "medianArea90Km2": 50.6
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 253,
+        "coverage90": 1,
+        "medianArea90Km2": 11.2,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 1,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 1 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 584,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.6
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 290,
+        "coverage90": 1,
+        "medianArea90Km2": 8.6,
+        "startCoverage90": 0.7333333333333333,
+        "stillReleasingRight": 0.9333333333333333,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 5 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 914,
+        "coverage90": 0.8,
+        "medianArea90Km2": 39.6
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 687,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 12.8,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 1,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 5 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 1112,
+        "coverage90": 0.8666666666666667,
+        "medianArea90Km2": 10.1
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 726,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 10.2,
+        "startCoverage90": 0.9333333333333333,
+        "stillReleasingRight": 0.9333333333333333,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 20 min reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 770,
+        "coverage90": 0.4666666666666667,
+        "medianArea90Km2": 4.6
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 770,
+        "coverage90": 0.9333333333333333,
+        "medianArea90Km2": 6.9,
+        "startCoverage90": 0.9666666666666667,
+        "stillReleasingRight": 0.6666666666666666,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late 20 min binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 822,
+        "coverage90": 0.7,
+        "medianArea90Km2": 10
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 781,
+        "coverage90": 0.9333333333333333,
+        "medianArea90Km2": 11.3,
+        "startCoverage90": 0.9,
+        "stillReleasingRight": 0.26666666666666666,
+        "stillReleasingWrong": 0.03333333333333333
+      }
+    },
+    "late still going reading": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 331,
+        "coverage90": 1,
+        "medianArea90Km2": 5.9
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 432,
+        "coverage90": 0.9333333333333333,
+        "medianArea90Km2": 5.9,
+        "startCoverage90": 0.7,
+        "stillReleasingRight": 0.6333333333333333,
+        "stillReleasingWrong": 0
+      }
+    },
+    "late still going binary": {
+      "steady": {
+        "cases": 30,
+        "medianMissM": 359,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.5
+      },
+      "timed": {
+        "cases": 30,
+        "medianMissM": 404,
+        "coverage90": 0.9666666666666667,
+        "medianArea90Km2": 8.6,
+        "startCoverage90": 0.8666666666666667,
+        "stillReleasingRight": 0.8,
+        "stillReleasingWrong": 0
+      }
+    }
+  }
+}

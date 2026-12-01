@@ -294,3 +294,70 @@ test('light wind widens the direction spread', () => {
   assert.equal(P.dirSteps(10), 7);
   assert.equal(P.dirSteps(60), 13);
 });
+
+test('a release window delivers its whole duration, wherever and whenever it lands', () => {
+  for (const [T, sT, D] of [[300, 60, 60], [900, 200, 300], [60, 20, 1200]]) {
+    const rel = { start: 1000, end: 1000 + D };
+    let sum = 0;
+    for (let t = 0; t < 20000; t += 5) sum += P.releaseFraction(t, rel, T, sT) * 5;
+    assert.ok(Math.abs(sum - D) / D < 0.01, `T ${T} D ${D}: ${sum}`);
+  }
+  // A leak still going reaches full strength after the travel time and stays there.
+  const leak = { start: 0, end: Infinity };
+  assert.ok(P.releaseFraction(60, leak, 600, 60) < 1e-6, 'not there yet');
+  assert.ok(P.releaseFraction(1200, leak, 600, 60) > 0.999, 'fully arrived');
+  assert.equal(P.releaseFraction(undefined, leak, 600, 60), 1, 'untimed reports see the steady plume');
+});
+
+test('a timed evaluator matches the steady one inside a long release', () => {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0 };
+  const ev = P.flatTransport(met).source({ x: 1000, y: 4000, q: 100 });
+  const p = { x: 3000, y: 4050 };
+  const steady = ev.at(p);
+  assert.ok(Math.abs(ev.at({ ...p, t: 3600 }, { start: 0, end: Infinity }) - steady) / steady < 1e-6);
+  assert.ok(ev.at({ ...p, t: 60 }, { start: 0, end: Infinity }) < steady * 1e-3, 'cloud still on its way');
+});
+
+// A one minute burst. The first alarm is downwind; 15 to 25 minutes later
+// three detectors on the same path, which the cloud crossed long before, read nothing.
+function burstCase(seed) {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 10 };
+  const sc = { source: { x: 2000, y: 4000, q: 300 }, windOffset: 0, release: { start: 0, end: 60 } };
+  const rng = P.mulberry32(seed);
+  const first = P.firstAlarm(sc, met, 0.1, rng);
+  const reports = [P.simulateReport(sc, met, first, 'reading', {}, rng)];
+  for (const d of [400, 900, 1400]) reports.push(P.simulateReport(sc, met, { x: 2000 + d, y: 4000, t: first.t + 900 + rng() * 600 }, 'reading', {}, rng));
+  return { met, sc, first, reports };
+}
+
+test('a cloud that has already passed is not evidence against the source', () => {
+  const { met, sc, first, reports } = burstCase(11);
+  assert.ok(reports.slice(1).every((r) => r.value < 0.05), 'the later detectors read nothing');
+  const cellOf = (r) => Math.floor(sc.source.y / r.cell) * r.n + Math.floor(sc.source.x / r.cell);
+  const steady = P.infer(reports, met, { grid: 40, nQ: 20 });
+  const timed = P.infer(reports, met, { grid: 40, nQ: 20, release: { ...P.releaseStarts(first.t, 3600, 8), durations: [60, 300, 1200, Infinity] } });
+  assert.ok(timed.posterior[cellOf(timed)] >= timed.levels[0.9].threshold, 'timed: true source inside the 90% area');
+  assert.ok(timed.levels[0.9].areaKm2 < steady.levels[0.9].areaKm2, 'timed: tighter than steady');
+  assert.ok(timed.timing.stillGoing < 0.5, 'probably stopped');
+});
+
+test('reports that keep alarming point to a leak still going', () => {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 10 };
+  const sc = { source: { x: 2000, y: 4000, q: 300 }, windOffset: 0, release: { start: 0, end: Infinity } };
+  const rng = P.mulberry32(5);
+  const first = P.firstAlarm(sc, met, 0.1, rng);
+  const reports = [P.simulateReport(sc, met, first, 'reading', {}, rng)];
+  for (const dt of [600, 1200, 1800]) reports.push(P.simulateReport(sc, met, { x: first.x, y: first.y, t: first.t + dt }, 'reading', {}, rng));
+  const r = P.infer(reports, met, { grid: 32, nQ: 20, release: { ...P.releaseStarts(first.t, 3600, 8), durations: [60, 300, 1200, Infinity] } });
+  assert.ok(r.timing.stillGoing > 0.8, `P(still going) ${r.timing.stillGoing}`);
+});
+
+test('hazard and hints work with the compact posterior', () => {
+  const { met, first, reports } = burstCase(11);
+  const r = P.infer(reports, met, { grid: 40, nQ: 20, release: { ...P.releaseStarts(first.t, 3600, 8), durations: [60, 300, 1200, Infinity] } });
+  assert.equal(r.joint, null, 'too big for the full joint');
+  const h = P.hazardProbability(r, 0.05, 40, P.mulberry32(1), { times: [r.now, r.now + 600] });
+  assert.ok(h.every((v) => v >= 0 && v <= 1));
+  const s = P.suggestNext(r, { kind: 'reading', top: 2, locations: 30, grid: 12 }, P.mulberry32(2));
+  assert.equal(s.picks.length, 2);
+});
