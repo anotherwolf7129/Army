@@ -132,9 +132,10 @@
   .mapwrap { position: relative; width: 100%; max-width: 760px; }
   canvas#map { position: relative; width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-1); cursor: crosshair; }
   canvas#map.onmap { background: transparent; }
-  .tiles { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 10px; background: var(--surface-1); }
+  .tiles { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; border-radius: 10px; background: var(--surface-1); }
   .tiles img { position: absolute; max-width: none; user-select: none; pointer-events: none; filter: saturate(0.55) contrast(0.9); opacity: 0.75; }
   .credit { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+  .credit.warn { color: var(--critical); font-size: 12px; }
   .credit a { color: inherit; }
   .search label { display: block; font-size: 13px; margin: 8px 0 4px; }
   .searchrow { display: flex; gap: 6px; }
@@ -1188,6 +1189,10 @@
   const VWORLD_KEY = (document.querySelector('meta[name=vworld-key]') || {}).content || '';
   if (VWORLD_KEY) for (const v of ['vworld', 'vworldSat']) $('basemap').querySelector(`option[value=${v}]`).hidden = false;
   const tileImgs = new Map();
+  // Tiles that loaded and failed, per map service, to notice a map that cannot
+  // load in this browser or network.
+  const tileStats = {};
+  let tileNote = '';
 
   // Place the tiles for the current map under the canvas. Returns true when a
   // background map is showing.
@@ -1224,6 +1229,12 @@
         img.alt = '';
         img.decoding = 'async';
         img.referrerPolicy = 'strict-origin-when-cross-origin';
+        const stats = (tileStats[which] = tileStats[which] || { ok: 0, failed: 0 });
+        img.onload = () => stats.ok++;
+        img.onerror = () => {
+          stats.failed++;
+          tileTrouble(which);
+        };
         img.src = t.url;
         tileImgs.set(t.url, img);
         box.appendChild(img);
@@ -1243,8 +1254,27 @@
     box.hidden = false;
     canvas.classList.add('onmap');
     credit.hidden = false;
-    credit.innerHTML = `Background map: <a href="${p.creditLink}" target="_blank" rel="noopener">${p.credit}</a>`;
+    credit.classList.toggle('warn', !!tileNote);
+    credit.innerHTML = `${tileNote ? tileNote + ' ' : ''}Background map: <a href="${p.creditLink}" target="_blank" rel="noopener">${p.credit}</a>`;
     return true;
+  }
+
+  // When a map service's tiles fail and none load, say so and fall back to
+  // OpenStreetMap, or turn the map off if that fails too.
+  function tileTrouble(which) {
+    const s = tileStats[which];
+    if (!s || s.ok > 0 || s.failed < 3 || $('basemap').value !== which) return;
+    const name = Basemap.PROVIDERS[which].label;
+    if (which !== 'osm' && !(tileStats.osm && tileStats.osm.failed >= 3 && tileStats.osm.ok === 0)) {
+      tileNote = `${name} tiles did not load in this browser, so OpenStreetMap is shown instead.`;
+      $('basemap').value = 'osm';
+    } else {
+      tileNote = '';
+      $('basemap').value = 'off';
+      $('placeNote').classList.add('warn');
+      $('placeNote').textContent = `The background map could not load (${name}). The network or the browser may be blocking it. The estimate works without it.`;
+    }
+    draw();
   }
 
   // The search uses VWorld when a key is set (better for Korean places),
@@ -1941,7 +1971,10 @@
   document.querySelectorAll('input[name=kind], input[name=detected]').forEach((el) => el.addEventListener('change', updateManualBox));
 
   window.addEventListener('resize', draw);
-  $('basemap').addEventListener('change', draw);
+  $('basemap').addEventListener('change', () => {
+    tileNote = '';
+    draw();
+  });
   $('placeForm').addEventListener('submit', searchPlace);
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 
