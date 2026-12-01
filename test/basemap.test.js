@@ -79,3 +79,19 @@ test('exact place names come before shops that carry the name', () => {
   );
   assert.deepEqual(r.map((x) => x.name.split(',')[0]), ['강릉역', '강릉역', '강릉역 옹막', '워시프렌즈 셀프빨래방 강릉역 포남점']);
 });
+
+test('large windows on high density screens still get a map', () => {
+  // Reported: a 600 px map on a Retina screen asked for about 100 tiles,
+  // went over the limit and showed no map at all.
+  for (const size of [4000, 8000, 16000]) {
+    for (const [css, ratio] of [[600, 2], [760, 2], [1200, 2], [366, 3]]) {
+      const frame = T.makeFrame(37.5663, 126.9779, size);
+      const { tiles, zoom } = B.tilesFor('osm', frame, css, { pixelRatio: ratio });
+      assert.ok(tiles.length > 0 && tiles.length <= 64, `${size} m, ${css} px x${ratio}: ${tiles.length} tiles`);
+      // Still covers the whole map.
+      const minLeft = Math.min(...tiles.map((t) => t.left));
+      const maxRight = Math.max(...tiles.map((t) => t.left + t.width));
+      assert.ok(minLeft <= 0.5 && maxRight >= css - 0.5, `coverage at zoom ${zoom}`);
+    }
+  }
+});
