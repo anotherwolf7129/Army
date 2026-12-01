@@ -207,7 +207,7 @@
         <div class="searchrow"><input id="placeQuery" type="search" placeholder="e.g. 서울시청, Gangneung station" autocomplete="off"><button id="placeGo" type="submit">Search</button></div>
       </form>
       <ul class="results" id="placeResults" hidden></ul>
-      <p class="hint" id="placeNote">A place search and a background map are online services run by others. They receive the words you type and the area you view. For practice that is fine. For a real location that must stay private, leave them off and type the latitude and longitude.</p>
+      <p class="hint" id="placeNote">A place search and a background map are online services run by others. They receive the words you type and the area you view. For practice that is fine. For a real location that must stay private, leave them off and type the latitude and longitude. This browser remembers the background map you choose.</p>
       <div class="coords two">
         <label><span>Centre latitude</span><input id="centerLat" type="number" step="0.0001" min="-85" max="85" placeholder="e.g. 37.5"></label>
         <label><span>Centre longitude</span><input id="centerLon" type="number" step="0.0001" min="-180" max="180" placeholder="e.g. 127.0"></label>
@@ -1255,6 +1255,24 @@
 
   const VWORLD_KEY = (document.querySelector('meta[name=vworld-key]') || {}).content || '';
   if (VWORLD_KEY) for (const v of ['vworld', 'vworldSat']) $('basemap').querySelector(`option[value=${v}]`).hidden = false;
+
+  // Remember the background map chosen in this browser, so a reload does not
+  // quietly turn it off. Off stays the choice for anyone who has not picked one.
+  const BASEMAP_KEY = 'sourceTracking.basemap';
+  function saveBasemap() {
+    try {
+      localStorage.setItem(BASEMAP_KEY, $('basemap').value);
+    } catch (e) {
+      /* storage unavailable: the choice lasts until the page is closed */
+    }
+  }
+  try {
+    const saved = localStorage.getItem(BASEMAP_KEY);
+    const opt = saved && $('basemap').querySelector(`option[value="${saved}"]`);
+    if (opt && !opt.hidden) $('basemap').value = saved;
+  } catch (e) {
+    /* no storage */
+  }
   const tileImgs = new Map();
   // Tiles that loaded and failed, per map service, to notice a map that cannot
   // load in this browser or network.
@@ -1399,7 +1417,10 @@
     $('centerLon').value = r.lon.toFixed(5);
     $('placeResults').hidden = true;
     // The place was already sent to this service, so its map shows nothing new.
-    if ($('basemap').value === 'off') $('basemap').value = provider === 'vworld' ? 'vworld' : 'osm';
+    if ($('basemap').value === 'off') {
+      $('basemap').value = provider === 'vworld' ? 'vworld' : 'osm';
+      saveBasemap();
+    }
     applyCenter();
   }
 
@@ -2044,6 +2065,7 @@
   window.addEventListener('resize', draw);
   $('basemap').addEventListener('change', () => {
     tileNote = '';
+    saveBasemap();
     draw();
   });
   $('placeForm').addEventListener('submit', searchPlace);
