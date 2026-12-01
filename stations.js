@@ -204,7 +204,7 @@
         observations.push({ id, name, time, windFrom: wd % 360, windSpeed: ws, lat, lon });
       }
     }
-    if (bad) notes.push(`${bad} row${bad === 1 ? '' : 's'} with missing or impossible wind skipped.`);
+    if (bad) notes.push(`${bad} reading${bad === 1 ? '' : 's'} with no wind (missing, or a station without a wind sensor) skipped.`);
     if (hasWind && cols.time === undefined) notes.push('No time column, so every row is treated as current.');
     return { observations, sites, notes, hasWind, hasPos };
   }
