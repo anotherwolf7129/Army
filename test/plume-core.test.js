@@ -234,3 +234,35 @@ test('light wind threshold matches the field validation', () => {
   assert.equal(P.LIGHT_WIND, 2);
   assert.ok(P.LIGHT_WIND > P.MIN_WIND);
 });
+
+test('reports that cannot all be explained give a finite posterior and are flagged', () => {
+  // Two confirmed alarms with a steady wind from the west. The second is
+  // upwind of every cell that could reach the first, so no single source on
+  // the map explains both. Before the fix the posterior was all NaN.
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 0 };
+  const reports = [
+    { x: 7900, y: 4000, kind: 'binary', detected: true, confirmed: true, threshold: 0.1 },
+    { x: 100, y: 7900, kind: 'binary', detected: true, confirmed: true, threshold: 0.1 },
+  ];
+  const r = P.infer(reports, met, { grid: 32, nQ: 12 });
+  let total = 0;
+  for (const v of r.posterior) {
+    assert.ok(Number.isFinite(v));
+    total += v;
+  }
+  assert.ok(Math.abs(total - 1) < 1e-9);
+  assert.ok(r.levels[0.9] && r.levels[0.5]);
+  assert.ok(r.misfit.length >= 1, 'at least one report is flagged');
+});
+
+test('consistent reports are not flagged', () => {
+  const met = { windFrom: 270, windSpeed: 3, stability: 'D', terrain: 'open', releaseHeight: 0, windDirSigma: 10 };
+  const sc = { source: { x: 2000, y: 4000, q: 200 }, windOffset: 0 };
+  const rng = P.mulberry32(3);
+  const reports = [
+    P.simulateReport(sc, met, { x: 4000, y: 4000 }, 'binary', { threshold: 0.1, confirmed: true }, rng),
+    P.simulateReport(sc, met, { x: 5000, y: 4100 }, 'reading', {}, rng),
+    P.simulateReport(sc, met, { x: 5000, y: 6000 }, 'binary', { threshold: 0.1 }, rng),
+  ];
+  assert.deepEqual(P.infer(reports, met, { grid: 32, nQ: 12 }).misfit, []);
+});

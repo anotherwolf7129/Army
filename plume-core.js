@@ -237,14 +237,26 @@
     return pfa + (1 - pfa - sensor.pMiss) * normCdf(z);
   }
 
+  // No report is treated as strictly impossible. A confirmed alarm where no
+  // plume can reach has probability 0, and if every source cell is like that
+  // the whole posterior would be 0/0. Instead it costs a fixed large penalty,
+  // and infer() flags the report as not fitting.
+  const MIN_PROB = 1e-12;
+  const LOG_MIN_PROB = Math.log(MIN_PROB);
+
   function logLikelihood(report, c, sensor) {
     if (report.kind === 'reading') {
       const d = (Math.log(c + sensor.floor) - Math.log(report.value + sensor.floor)) / sensor.sigmaLn;
-      return -0.5 * d * d;
+      return Math.max(LOG_MIN_PROB, -0.5 * d * d);
     }
     const p = detectProbability(c, report.threshold, sensor, report.confirmed);
-    return Math.log(report.detected ? p : 1 - p);
+    return Math.max(LOG_MIN_PROB, Math.log(report.detected ? p : 1 - p));
   }
+
+  // A report fits badly if, under the single most probable explanation, it
+  // had less than a 1 in 1000 chance (alarms) or sits more than 4 spreads
+  // from the predicted reading.
+  const MISFIT_LOG = { binary: Math.log(1e-3), reading: -0.5 * 4 * 4 };
 
   // ---------------------------------------------------------------------------
   // Random numbers (seeded so scenarios and tests repeat)
@@ -382,6 +394,22 @@
     }
 
     // Normalise into joint weights and marginals.
+    // Reports that the best explanation cannot account for.
+    let mapIdx = 0;
+    for (let t = 1; t < logw.length; t++) if (logw[t] > logw[mapIdx]) mapIdx = t;
+    const misfit = [];
+    {
+      const m = mapIdx % nQ;
+      const j = Math.floor(mapIdx / nQ) % nDir;
+      const i = Math.floor(mapIdx / (nQ * nDir));
+      const src = { x: ((i % n) + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell, q: qs[m] };
+      const ev = transport.source(src, dirs[j]);
+      for (let r = 0; r < R; r++) {
+        const ll = logLikelihood(reports[r], ev.at(reports[r]), sensor);
+        if (ll < MISFIT_LOG[reports[r].kind === 'reading' ? 'reading' : 'binary']) misfit.push(r);
+      }
+    }
+
     const w = new Float64Array(logw.length);
     let total = 0;
     for (let t = 0; t < w.length; t++) {
@@ -450,6 +478,7 @@
       best: { x: ((best % n) + 0.5) * cell, y: (Math.floor(best / n) + 0.5) * cell },
       mean: { x: mx, y: my },
       levels,
+      misfit,
       met,
       transport,
     };
