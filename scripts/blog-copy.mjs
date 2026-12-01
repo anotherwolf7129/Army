@@ -63,6 +63,8 @@ replace(
 );
 for (const f of SCRIPTS) replace(`<script src="${f}"></script>`, `<script src="${BASE}${f}"></script>`);
 replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="simulator-source" content="army@${commit}">`);
+// The blog site runs the KMA relay (app/api/kma/route.ts in the website repo).
+replace('<meta name="kma-relay" content="">', '<meta name="kma-relay" content="/api/kma">');
 
 fs.writeFileSync(path.join(out, 'play.html'), html);
 for (const f of SCRIPTS) fs.copyFileSync(path.join(root, f), path.join(out, f));

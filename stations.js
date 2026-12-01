@@ -18,6 +18,13 @@
  * for one station number with start and end dates, because KMA reuses a
  * number after a station moves. The row valid at the report time is used.
  *
+ * KMA API Hub text output is read as it comes: AWS minute data
+ * (nph-aws2_min, columns YYMMDDHHMI STN WD1 WS1 ...), the station list
+ * (stn_inf.php, STN LON LAT ...) and synoptic hourly data (kma_sfctm2.php,
+ * whose wind direction is in tens of degrees, 36 = north). In KMA data a
+ * direction of 360 means calm, not north, and values of -50 or below mean
+ * missing.
+ *
  * Times are compared as written, with no time zone conversion, so the files
  * and the report time must use the same clock (KST for KMA data).
  *
@@ -52,11 +59,12 @@
   const FIELDS = {
     id: ['지점', '지점번호', 'stn', 'stnid', 'stn_id', 'station', 'stationid', 'station_id', 'id', 'awsid'],
     name: ['지점명', 'stnnm', 'stn_ko', 'name', 'stationname'],
-    time: ['일시', '관측시각', '관측일시', 'tm', 'time', 'datetime', 'date', 'obs_time', 'awsdt'],
+    time: ['일시', '관측시각', '관측일시', 'tm', 'time', 'datetime', 'date', 'obs_time', 'awsdt', 'yymmddhhmi', 'yyyymmddhhmi'],
     wd: ['풍향', '평균풍향', 'wd', 'wd10', 'wd1', 'wind_dir', 'winddir', 'winddirection', 'wind_direction', 'direction'],
     ws: ['풍속', '평균풍속', 'ws', 'ws10', 'ws1', 'wind_speed', 'windspeed', 'speed'],
     lat: ['위도', 'lat', 'latitude', 'lat_deg'],
     lon: ['경도', 'lon', 'lng', 'long', 'longitude', 'lon_deg'],
+    elev: ['노장해발고도', '해발고도', '고도', 'ht', 'height', 'elevation', 'alt', 'altitude'],
     start: ['시작일', '시작일시', 'start', 'startdate', 'start_date', 'from'],
     end: ['종료일', '종료일시', 'end', 'enddate', 'end_date', 'to'],
   };
@@ -154,6 +162,11 @@
     const observations = [];
     const sites = [];
     const hasWind = cols.wd !== undefined && cols.ws !== undefined;
+    // KMA synoptic hourly files (kma_sfctm2.php) give direction in tens of
+    // degrees. They are the files with gust columns (GST) beside WD and WS.
+    const headerNames = splitLine(lines[headerAt].replace(/^#\s*/, ''), sep).map(norm);
+    const dirScale = hasWind && headerNames[cols.wd] === 'wd' && headerNames.includes('gst') ? 10 : 1;
+    if (dirScale === 10) notes.push('Read as KMA hourly data, wind direction in tens of degrees.');
     const hasPos = cols.lat !== undefined && cols.lon !== undefined;
     let bad = 0;
     for (let i = headerAt + 1; i < lines.length; i++) {
@@ -171,19 +184,23 @@
           name,
           lat,
           lon,
+          elev: cols.elev !== undefined ? num(f[cols.elev]) : NaN,
           start: cols.start !== undefined ? parseTime(f[cols.start]) : NaN,
           end: cols.end !== undefined ? parseTime(f[cols.end]) : NaN,
         });
       }
       if (hasWind) {
         const time = cols.time !== undefined ? parseTime(f[cols.time]) : NaN;
-        const wd = num(f[cols.wd]);
-        const ws = num(f[cols.ws]);
-        // KMA marks missing values with large negatives such as -99 or -999.
-        if (!Number.isFinite(wd) || !Number.isFinite(ws) || ws < 0 || ws > 75 || wd < 0 || wd > 360) {
+        const wdRaw = num(f[cols.wd]);
+        let ws = num(f[cols.ws]);
+        // KMA marks missing values with large negatives such as -9 or -99.9.
+        if (!Number.isFinite(wdRaw) || !Number.isFinite(ws) || ws < 0 || ws > 75 || wdRaw < 0 || wdRaw * dirScale > 360) {
           bad++;
           continue;
         }
+        const wd = wdRaw * dirScale;
+        // KMA writes 360 for calm (north is 0). Calm hourly reports are 0 with no speed.
+        if (dirScale === 1 && wd === 360) ws = 0;
         observations.push({ id, name, time, windFrom: wd % 360, windSpeed: ws, lat, lon });
       }
     }
@@ -247,16 +264,17 @@
       let lat = first.lat;
       let lon = first.lon;
       let name = first.name;
+      const s = siteAt(data.sites, id, Number.isFinite(time) ? time : first.time);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        const s = siteAt(data.sites, id, Number.isFinite(time) ? time : first.time);
         if (!s) {
           missing.push(id);
           continue;
         }
         lat = s.lat;
         lon = s.lon;
-        name = name || s.name;
       }
+      if (s) name = name || s.name;
+      const elev = s ? s.elev : NaN;
       // Direction from the vector mean, speed as the mean of speeds, so that
       // shifting light wind is not mistaken for calm.
       const vecSpeed = Math.hypot(u, v);
@@ -266,6 +284,7 @@
         name,
         lat,
         lon,
+        elev,
         count: obs.length,
         windFrom,
         windSpeed: speed,

@@ -157,10 +157,25 @@ stations are placed by latitude and longitude.
 * While station winds are on, the wind boxes show the wind at the map centre and
   cannot be edited. Untick **Use station winds** to type one again.
 
+* KMA API Hub text output is read as it comes: AWS minute data (`nph-aws2_min`),
+  the AWS station list (`stn_inf.php`) and synoptic hourly data
+  (`kma_sfctm2.php`, direction in tens of degrees). In KMA data a direction of
+  360 means calm.
+* The table shows each station's ground height. A station far above the others,
+  such as one on a hilltop, is flagged. Untick it to leave it out.
+
+**Fetch winds from KMA** appears on the blog copy of the page. It asks the blog's
+relay for every automatic weather station's 1 minute wind over the chosen minutes
+up to the report time, and the station list, then uses the stations near the map.
+The relay holds the API key, so it never reaches the browser, and the map position
+is not sent. Run from this repo the page has no relay, so load files instead.
+
 Where to get the data. KMA automatic weather station (AWS) and synoptic (ASOS)
 observations, and the station list with positions, are published on the KMA data
 portal (data.kma.go.kr) as CSV downloads and through the KMA API Hub
-(apihub.kma.go.kr) with a free key. Use public data only (see Ground rules).
+(apihub.kma.go.kr) with a free key and a usage application (활용신청) for each
+service. Data: Korea Meteorological Administration. Use public data only (see
+Ground rules).
 
 **Advanced settings** holds air stability, city or open ground, how much to trust
 the wind report, the mixing depth for the terrain wind, the assumed release height
@@ -330,7 +345,7 @@ hazard level.
 | Station file reading | Synthetic EUC-KR files with KMA style Korean headers, a missing value and a relocated station | 2026‑12‑01 | Unit tests |
 | Station wind field | One uniform station field against the typed wind, with terrain and with wind offsets | 2026‑12‑01 | Identical to 10⁻⁹ |
 | Varying station field | Converging winds on flat ground | 2026‑12‑01 | Mass conserved, air leaves north and south |
-| Station winds against real KMA files | | | Not done. Needs a real downloaded file |
+| Station winds against real KMA files | KMA API Hub output, central Seoul, 30 Nov 2022 09:00 KST: KMA's own 10 minute wind and the synoptic hourly report | 2026‑12‑01 | 283.5° 4.07 m/s against 280.1° 4.1 m/s and 270° 4.1 m/s |
 
 ## Limits
 

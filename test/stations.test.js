@@ -108,3 +108,52 @@ test('a varying station field is made mass consistent on flat ground', () => {
   assert.equal(tr.kind, 'stations');
   assert.ok(tr.source({ x: 1000, y: 4000, q: 100 }, 0).at({ x: 2500, y: 4000 }) > 0);
 });
+
+// Real KMA API Hub output, 30 Nov 2022 08:51 to 09:00 KST, five public stations
+// in central Seoul. Copied unchanged (checked by SHA-256 against the API).
+const kma = (f) => S.parseTable(S.decodeText(fx('kma/' + f)), f);
+
+test('real KMA AWS minute data and station list are read', () => {
+  const obs = kma('aws_min_202211300900.txt');
+  assert.equal(obs.observations.length, 50);
+  const first = obs.observations[0];
+  assert.deepEqual([first.id, first.time, first.windFrom, first.windSpeed], ['108', S.parseTime('202211300851'), 262.3, 2.5]);
+  const sites = kma('stn_inf_aws_20221130.txt').sites;
+  assert.equal(sites.length, 5);
+  const seoul = sites.find((s) => s.id === '108');
+  assert.equal(seoul.lat, 37.57142);
+  assert.equal(seoul.lon, 126.9658);
+  assert.equal(seoul.name, '서울');
+});
+
+test('our 10 minute wind matches KMA own 10 minute wind and the hourly report', () => {
+  const data = S.combine([kma('aws_min_202211300900.txt'), kma('stn_inf_aws_20221130.txt')]);
+  const { stations } = S.stationWinds(data, { time: S.parseTime('202211300900'), window: 10 });
+  assert.equal(stations.length, 5);
+  const seoul = stations.find((s) => s.id === '108');
+  assert.equal(seoul.count, 10);
+  // KMA's own 10 minute mean at 09:00 in the same file: WD10 280.1, WS10 4.1.
+  assert.ok(Math.abs(seoul.windFrom - 280.1) < 5, `direction ${seoul.windFrom}`);
+  assert.ok(Math.abs(seoul.windSpeed - 4.1) < 0.1, `speed ${seoul.windSpeed}`);
+  // The synoptic hourly report for the same station and time: 27 (tens of degrees), 4.1 m/s.
+  const hr = kma('asos_hr_202211300900_108.txt');
+  assert.equal(hr.observations.length, 1);
+  assert.equal(hr.observations[0].windFrom, 270);
+  assert.equal(hr.observations[0].windSpeed, 4.1);
+  assert.ok(Math.abs(seoul.windFrom - 270) < 20);
+});
+
+test('a KMA direction of 360 means calm', () => {
+  const text = '# YYMMDDHHMI STN WD1 WS1\n202211300900 1 360.0 0.3\n202211300900 2 0.0 3.0\n';
+  const o = S.parseTable(text).observations;
+  assert.equal(o[0].windSpeed, 0);
+  assert.equal(o[1].windFrom, 0);
+  assert.equal(o[1].windSpeed, 3);
+});
+
+test('station height is read from the KMA list and passed through', () => {
+  const data = S.combine([kma('aws_min_202211300900.txt'), kma('stn_inf_aws_20221130.txt')]);
+  const { stations } = S.stationWinds(data, { time: S.parseTime('202211300900'), window: 10 });
+  assert.equal(stations.find((s) => s.id === '419').elev, 267.05);
+  assert.equal(stations.find((s) => s.id === '108').elev, 85.67);
+});
