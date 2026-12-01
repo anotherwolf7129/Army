@@ -60,7 +60,10 @@
     padding: 16px 24px 32px;
     align-items: start;
   }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } main > div:last-child { order: -1; } }
+  main > div { min-width: 0; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } main > div:last-child { order: -1; } }
+  @media (max-width: 480px) { main { padding: 12px 12px 24px; } header { padding: 14px 12px 8px; } .banner { margin: 8px 12px 0; } }
+  .tablewrap { overflow-x: auto; }
   .panel {
     background: var(--surface-1);
     border: 1px solid var(--border);
@@ -77,8 +80,11 @@
   }
   .seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; margin: 8px 0; }
   .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; font-size: 13px; }
-  .seg input { display: none; }
+  /* Hidden visually but still reachable by keyboard and screen readers. */
+  .seg input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  .seg label { position: relative; }
   .seg label:has(input:checked) { background: var(--accent); color: #fff; }
+  .seg label:has(input:focus-visible) { outline: 2px solid var(--text-primary); outline-offset: -3px; }
   .check { display: flex; gap: 8px; align-items: center; margin: 7px 0; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   button {
@@ -98,6 +104,9 @@
   .filepick small { display: block; color: var(--text-secondary); font-size: 12px; }
   .filepick input { font: inherit; font-size: 13px; max-width: 100%; }
   .hint.warn { color: var(--critical); }
+  .guide.bad { border-color: var(--critical); }
+  .status.warn { color: var(--critical); }
+  tr.misfit td { color: var(--critical); }
   .lightwind {
     max-width: 760px; margin-bottom: 10px; padding: 10px 14px; border-radius: 10px;
     border: 1px solid var(--critical);
@@ -307,10 +316,10 @@
 
     <section class="panel" style="margin-top:14px; max-width:760px">
       <h2>Reports</h2>
-      <table>
+      <div class="tablewrap"><table>
         <thead><tr><th>#</th><th>East (km)</th><th>North (km)</th><th>Lat, lon</th><th>Report</th><th>Type</th><th></th></tr></thead>
         <tbody id="reportRows"><tr><td colspan="7" style="color:var(--text-secondary)">No reports yet.</td></tr></tbody>
-      </table>
+      </table></div>
     </section>
 
     <section class="panel" style="margin-top:14px; max-width:760px">
@@ -464,6 +473,7 @@
 
   function setMode(mode) {
     state.mode = mode;
+    if (mode === 'test') state.usedTest = true;
     $('incidentPanel').hidden = testing();
     $('testPanel').hidden = !testing();
     $('modeHint').textContent = testing()
@@ -685,8 +695,10 @@
     const d = num('mixDepth', NaN);
     return Number.isFinite(d) && d >= 50 ? d : Wind.defaultDepth(m.stability);
   }
+  // Terrain only counts when some of the map lies inside the elevation file.
   function terrainActive() {
-    return !!(state.dem && state.frame && $('terrainWind').checked);
+    const g = state.relief && state.relief.grid;
+    return !!(state.dem && state.frame && $('terrainWind').checked && g && g.missing < g.n * g.n);
   }
   function currentTransport() {
     const m = met();
@@ -706,24 +718,42 @@
     $('depthHint').textContent = auto
       ? `metres. Now automatic: ${Wind.defaultDepth(m.stability)} m for stability ${m.stability}`
       : 'metres. Clear the box to set it from air stability';
-    $('terrainWind').disabled = !state.relief;
+    const covered = state.relief && state.relief.grid.missing < state.relief.grid.n * state.relief.grid.n;
+    $('terrainWind').disabled = !covered;
     $('showWind').disabled = !terrainActive();
     $('terrainNote').textContent = terrainActive()
       ? `The wind bends around the terrain in a layer ${mixDepth(m)} m deep above the lowest ground, and plumes follow it. Shallow layers (clear nights) send air around hills and along valleys, deep ones (sunny days) over them. Simplified and not yet validated against measured wind.`
-      : state.relief
+      : state.relief && !covered
+        ? 'The map is outside the elevation file, so the plume model assumes flat ground.'
+        : state.relief
         ? 'Terrain is drawn but not used. The plume model assumes flat ground.'
-        : 'Load an elevation file to let the wind follow the terrain.';
+        : state.dem
+          ? 'Set the map centre to place the loaded elevation and let the wind follow it.'
+          : 'Load an elevation file to let the wind follow the terrain.';
   }
 
   function run() {
     const t0 = performance.now();
     const m = met();
-    if (state.reports.length === 0) {
+    // Reports far off the map (for example after moving the map centre a long
+    // way) are kept in the list but not used. The dispersion curves only
+    // reach 10 km.
+    const FAR = 10000;
+    const usedIdx = [];
+    state.reports.forEach((r, i) => {
+      const dx = Math.max(0, -r.x, r.x - DOMAIN);
+      const dy = Math.max(0, -r.y, r.y - DOMAIN);
+      if (Math.hypot(dx, dy) <= FAR) usedIdx.push(i);
+    });
+    const used = usedIdx.map((i) => state.reports[i]);
+    state.unused = state.reports.length - used.length;
+    if (used.length === 0) {
       state.result = null;
       state.hazard = null;
       state.hint = null;
     } else {
-      state.result = P.infer(state.reports, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7, transport: currentTransport() });
+      state.result = P.infer(used, m, { domain: DOMAIN, grid: GRID, nQ: 30, nDir: 7, transport: currentTransport() });
+      state.result.misfit = state.result.misfit.map((i) => usedIdx[i]);
       state.hazard = $('showHazard').checked
         ? P.hazardProbability(state.result, Math.max(1e-4, num('hazardLevel', 0.5)), 160, P.mulberry32(state.seed + 7))
         : null;
@@ -736,12 +766,17 @@
         : null;
     }
     const ms = performance.now() - t0;
+    const outside = state.reports.filter((r) => r.x < 0 || r.y < 0 || r.x > DOMAIN || r.y > DOMAIN).length - state.unused;
     $('status').textContent = state.reports.length
-      ? `${state.reports.length} report${state.reports.length > 1 ? 's' : ''}, updated in ${ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'}.`
+      ? `${state.reports.length} report${state.reports.length > 1 ? 's' : ''}, updated in ${ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'}.` +
+        (outside ? ` ${outside} ${outside === 1 ? 'lies' : 'lie'} outside the map and still ${outside === 1 ? 'counts' : 'count'}. Choose a bigger map to see ${outside === 1 ? 'it' : 'them'}.` : '') +
+        (state.unused ? ` ${state.unused} ${state.unused === 1 ? 'is' : 'are'} more than 10 km off the map and not used. Check the map centre.` : '')
       : 'No reports yet.';
+    $('status').classList.toggle('warn', outside > 0 || state.unused > 0);
     updateTerrainNote();
     draw();
     renderStats();
+    renderTable();
     updateGuide();
   }
 
@@ -767,6 +802,7 @@
   }
 
   function rampColor(t) {
+    if (!Number.isFinite(t)) t = 0;
     const f = Math.max(0, Math.min(1, t)) * (BLUE_RGB.length - 1);
     const i = Math.floor(f);
     const j = Math.min(BLUE_RGB.length - 1, i + 1);
@@ -1147,12 +1183,21 @@
 
   function updateGuide() {
     const g = $('guide');
+    g.classList.remove('bad');
     const res = state.result;
     const toward = compass(met().windFrom + 180);
+    if (!res && state.reports.length) {
+      g.classList.add('bad');
+      g.textContent = 'All the reports are more than 10 km off the map, so none are used. Check the map centre, or clear the reports and start again.';
+      return;
+    }
     if (!res) {
       g.textContent = testing()
         ? 'Working out the first estimate.'
-        : 'Enter the first report. Choose what the detector reported, then type its position or click it on the map. Start with a detector that alarmed.';
+        : (state.usedTest
+            ? 'Incident mode keeps its own reports, so the map starts empty here. The test reports are kept and come back when you switch to Test. '
+            : '') +
+          'Enter the first report. Choose what the detector reported, then type its position or click it on the map. Start with a detector that alarmed.';
       return;
     }
     if (showTruth()) {
@@ -1180,9 +1225,16 @@
     const next = state.hint && state.hint.picks.length
       ? ' The most useful next report would come from the ring marked Try 1.'
       : '';
-    g.textContent = lightWind()
+    const misfit = res.misfit && res.misfit.length
+      ? ` Warning: the reports do not all fit one source on this map under this wind. The best fit leaves out ${res.misfit.length === 1 ? 'report' : 'reports'} ${res.misfit.map((i) => i + 1).join(', ')} (marked red in the table). A position may be wrong, the wind may be off, or the source may be outside the map.`
+      : '';
+    const edge = Math.min(res.best.x, res.best.y, DOMAIN - res.best.x, DOMAIN - res.best.y) < 1.5 * res.cell
+      ? ' The most likely source is at the edge of the map, so the real one may lie beyond it. Try a bigger map.'
+      : '';
+    g.classList.toggle('bad', !!misfit);
+    g.textContent = (lightWind()
       ? `${lead}Most likely source ${best}, but the wind is under 2 m/s, so this is rough. The search area is ${area.toFixed(1)} km² and may well miss the source.${next}`
-      : `${lead}Most likely source ${best}. The search area holding 9 chances in 10 is ${area.toFixed(1)} km².${next}`;
+      : `${lead}Most likely source ${best}. The search area holding 9 chances in 10 is ${area.toFixed(1)} km².${next}`) + edge + misfit;
   }
 
   // Raw typed wind speed, before the model's 1 m/s floor.
@@ -1240,6 +1292,7 @@
     }
     state.reports.forEach((r, i) => {
       const tr = document.createElement('tr');
+      if (state.result && state.result.misfit && state.result.misfit.includes(i)) tr.className = 'misfit';
       const rep = r.kind === 'reading' ? `${fmtC(r.value)} mg/m³` : r.detected ? (r.confirmed ? 'Alarm, confirmed' : 'Alarm') : 'No alarm';
       const ll = state.frame ? state.frame.toLatLon(r.x, r.y) : null;
       const llText = ll ? `${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}` : '–';
