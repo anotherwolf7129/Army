@@ -176,7 +176,7 @@
   <h1>Source Tracking Simulator</h1>
   <p>Estimates where a chemical release came from, using detector reports and the weather.</p>
 </header>
-<div class="banner"><b>Prototype, not yet validated.</b> Steady wind (typed or from stations), one continuous release, simplified terrain flow. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
+<div class="banner"><b>Prototype, not yet validated.</b> One wind for the whole time (typed or from stations), simplified terrain flow, release timing checked only on simulated data. Do not base real decisions on it, and do not enter real unit locations or report details.</div>
 
 <main>
   <div>
@@ -1732,16 +1732,31 @@
       ctx.restore();
     }
 
-    // Truth: plume outline at the alarm level, and the source.
+    // Truth: the outline of everywhere the real cloud has been at the alarm
+    // level up to the latest report, and the source. For a long release that
+    // is the plume; for a short one, the track the cloud has swept.
     if (showTruth() && state.scenario) {
       const truth = currentTransport().source(state.scenario.source, state.scenario.windOffset);
       const n = 128;
       const thr = Math.max(1e-4, num('threshold', 0.1));
       const inside = new Float64Array(n * n);
       const cell = DOMAIN / n;
+      const rel = state.scenario.release;
+      const ts = state.lists.test.map((r) => r.t).filter(Number.isFinite);
+      const now = ts.length ? Math.max(...ts) : NaN;
+      const steps = [];
+      if (rel && Number.isFinite(now)) for (let t = Math.max(rel.start, now - 7200); t <= now; t += 60) steps.push(t);
+      steps.push(now);
       for (let iy = 0; iy < n; iy++)
-        for (let ix = 0; ix < n; ix++)
-          inside[iy * n + ix] = truth.at({ x: (ix + 0.5) * cell, y: (iy + 0.5) * cell }) >= thr ? 1 : 0;
+        for (let ix = 0; ix < n; ix++) {
+          const p = { x: (ix + 0.5) * cell, y: (iy + 0.5) * cell };
+          if (!rel || !Number.isFinite(now)) {
+            inside[iy * n + ix] = truth.at(p) >= thr ? 1 : 0;
+            continue;
+          }
+          const parts = truth.parts(p);
+          inside[iy * n + ix] = steps.some((t) => P.timedValue(parts, t, rel) >= thr) ? 1 : 0;
+        }
       drawRegion(inside, n, W, 1, false, css('--hazard'), dpr);
       const [sx, sy] = toPx(state.scenario.source.x, state.scenario.source.y, W);
       star(sx, sy, 11 * dpr);
