@@ -132,7 +132,7 @@
   }
   .hint.warn { color: var(--critical); }
   .mapwrap { position: relative; width: 100%; max-width: 760px; }
-  canvas#map { position: relative; width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-1); cursor: crosshair; }
+  canvas#map { position: relative; width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-1); cursor: crosshair; touch-action: pan-y; }
   canvas#map.onmap { background: transparent; }
   .tiles { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; border-radius: 10px; background: var(--surface-1); }
   .tiles img { position: absolute; max-width: none; user-select: none; pointer-events: none; filter: saturate(0.55) contrast(0.9); opacity: 0.75; }
@@ -145,6 +145,13 @@
   .results { list-style: none; padding: 0; margin: 6px 0; }
   .results li { margin: 3px 0; }
   .results button { width: 100%; text-align: left; font-size: 12px; }
+  .mapzoom { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .mapzoom button { width: 30px; height: 30px; font: inherit; font-size: 16px; line-height: 1; padding: 0;
+    border: 1px solid var(--border); border-radius: 7px; background: var(--surface-1); color: var(--text-primary);
+    cursor: pointer; opacity: 0.92; }
+  .mapzoom button:hover { background: var(--surface-2); }
+  .mapzoom button[disabled] { opacity: 0.4; cursor: default; }
+  canvas#map:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
   .tooltip {
     position: absolute; pointer-events: none; display: none; z-index: 2;
     background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
@@ -201,6 +208,7 @@
       <h2>Map area</h2>
       <label class="row"><span>Map size</span>
         <select id="mapSize"><option value="4000">4 × 4 km</option><option value="8000" selected>8 × 8 km</option><option value="16000">16 × 16 km</option></select></label>
+      <p class="hint">Drag the map to move it and scroll to zoom, or use the buttons on the map. On a phone, pinch and drag with two fingers. Zooming only looks closer: the search still covers the whole map, and the answer is no finer than the map size makes it. To cover more or less ground, change the map size.</p>
       <h3>Where on Earth</h3>
       <label class="row"><span>Background map <small>online, see the note below</small></span>
         <select id="basemap"><option value="off" selected>Off (works offline)</option><option value="osm">OpenStreetMap</option><option value="vworld" hidden>VWorld street map</option><option value="vworldSat" hidden>VWorld satellite</option></select></label>
@@ -356,7 +364,13 @@
     <div class="guide" id="guide" role="status"></div>
     <div class="mapwrap">
       <div class="tiles" id="tiles" hidden aria-hidden="true"></div>
-      <canvas id="map" width="760" height="760" aria-label="Map of likely source locations"></canvas>
+      <canvas id="map" width="760" height="760" tabindex="0" role="application"
+        aria-label="Map of likely source locations. Drag to move, scroll to zoom. With the keyboard, arrow keys move and plus and minus zoom."></canvas>
+      <div class="mapzoom">
+        <button type="button" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+        <button type="button" id="zoomOut" title="Zoom out" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="zoomReset" title="Show the whole map" aria-label="Show the whole map">&#9633;</button>
+      </div>
       <div class="tooltip" id="tip"></div>
     </div>
     <p class="credit" id="mapCredit" hidden></p>
@@ -413,6 +427,46 @@
   'use strict';
   const P = window.PlumeCore;
   let DOMAIN = 8000;
+
+  // Which part of the map is on screen. zoom 1 is the whole map; cx and cy are
+  // the centre of the view as a fraction of the map, so the view keeps its
+  // place if the map size changes. Zooming and panning only change what is
+  // drawn: the model still works over the whole map at the same grid, so
+  // zooming in shows the answer closer up, not in more detail.
+  const mapView = { zoom: 1, cx: 0.5, cy: 0.5 };
+  const MAX_ZOOM = 16;
+  const viewSpan = () => 1 / mapView.zoom;
+
+  function clampView() {
+    mapView.zoom = Math.max(1, Math.min(MAX_ZOOM, mapView.zoom));
+    const h = viewSpan() / 2;
+    mapView.cx = Math.max(h, Math.min(1 - h, mapView.cx));
+    mapView.cy = Math.max(h, Math.min(1 - h, mapView.cy));
+  }
+
+  // Zoom by a factor, keeping the world point under the cursor in place.
+  function zoomBy(factor, anchor) {
+    const before = viewSpan();
+    const prev = mapView.zoom;
+    mapView.zoom = Math.max(1, Math.min(MAX_ZOOM, mapView.zoom * factor));
+    if (mapView.zoom === prev) return false;
+    if (anchor) {
+      // The anchor sits at the same fraction of the view before and after.
+      const fx = (anchor.x / DOMAIN - (mapView.cx - before / 2)) / before;
+      const fy = (anchor.y / DOMAIN - (mapView.cy - before / 2)) / before;
+      const after = viewSpan();
+      mapView.cx = anchor.x / DOMAIN - (fx - 0.5) * after;
+      mapView.cy = anchor.y / DOMAIN - (fy - 0.5) * after;
+    }
+    clampView();
+    return true;
+  }
+
+  function resetView() {
+    mapView.zoom = 1;
+    mapView.cx = 0.5;
+    mapView.cy = 0.5;
+  }
   const T = window.Terrain;
   const SHADE_N = 192; // terrain shading resolution
   const GRID = 64;
@@ -688,6 +742,8 @@
       }
     }
     state.frame = frame;
+    // The ground under the view has moved, so show the whole map again.
+    resetView();
     refreshRelief();
     updatePositionInputs();
     updateDemStatus();
@@ -778,6 +834,7 @@
   function setDomain(size) {
     const center = state.frame;
     DOMAIN = size;
+    resetView();
     // Keep reports in place on the ground when there is a real location,
     // otherwise keep them in place relative to the corner.
     if (center) setFrame(T.makeFrame(center.centerLat, center.centerLon, size));
@@ -1315,7 +1372,18 @@
   }
 
   function toPx(x, y, W) {
-    return [(x / DOMAIN) * W, W - (y / DOMAIN) * W];
+    const s = viewSpan();
+    const left = mapView.cx - s / 2;
+    const bottom = mapView.cy - s / 2;
+    return [((x / DOMAIN - left) / s) * W, W - ((y / DOMAIN - bottom) / s) * W];
+  }
+
+  // Screen pixels back to metres on the map. W is the width those pixels span.
+  function fromPx(px, py, W) {
+    const s = viewSpan();
+    const left = mapView.cx - s / 2;
+    const bottom = mapView.cy - s / 2;
+    return { x: (left + (px / W) * s) * DOMAIN, y: (bottom + (1 - py / W) * s) * DOMAIN };
   }
 
   function rampColor(t) {
@@ -1346,23 +1414,26 @@
     }
     octx.putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(off, 0, 0, W, W);
+    const [dx, dy] = toPx(0, DOMAIN, W);
+    const [ex, ey] = toPx(DOMAIN, 0, W);
+    ctx.drawImage(off, dx, dy, ex - dx, ey - dy);
   }
 
   // Outline of the cells whose posterior is at or above `threshold`.
   function drawRegion(post, n, W, threshold, dashed, color, dpr) {
-    const s = W / n;
+    const cell = DOMAIN / n;
     const inside = (ix, iy) => ix >= 0 && iy >= 0 && ix < n && iy < n && post[iy * n + ix] >= threshold;
     ctx.beginPath();
     for (let iy = 0; iy < n; iy++) {
       for (let ix = 0; ix < n; ix++) {
         if (!inside(ix, iy)) continue;
-        const x0 = ix * s;
-        const y0 = W - (iy + 1) * s;
-        if (!inside(ix, iy + 1)) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + s, y0); }
-        if (!inside(ix, iy - 1)) { ctx.moveTo(x0, y0 + s); ctx.lineTo(x0 + s, y0 + s); }
-        if (!inside(ix - 1, iy)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + s); }
-        if (!inside(ix + 1, iy)) { ctx.moveTo(x0 + s, y0); ctx.lineTo(x0 + s, y0 + s); }
+        // Screen corners of this cell: north-west, then south-east.
+        const [x0, y0] = toPx(ix * cell, (iy + 1) * cell, W);
+        const [x1, y1] = toPx((ix + 1) * cell, iy * cell, W);
+        if (!inside(ix, iy + 1)) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); }
+        if (!inside(ix, iy - 1)) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1); }
+        if (!inside(ix - 1, iy)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1); }
+        if (!inside(ix + 1, iy)) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); }
       }
     }
     ctx.strokeStyle = color;
@@ -1475,7 +1546,12 @@
     const cssSize = canvas.getBoundingClientRect().width;
     let view;
     try {
-      view = Basemap.tilesFor(p, state.frame, cssSize, { pixelRatio: Math.min(2, window.devicePixelRatio || 1), key: VWORLD_KEY });
+      const s = viewSpan();
+      view = Basemap.tilesFor(p, state.frame, cssSize, {
+        pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+        key: VWORLD_KEY,
+        window: { x0: (mapView.cx - s / 2) * DOMAIN, y0: (mapView.cy - s / 2) * DOMAIN, size: DOMAIN * s },
+      });
     } catch (err) {
       // Never hide the map silently: say what went wrong.
       view = { tiles: [] };
@@ -1657,7 +1733,14 @@
   }
 
   function gridStep() {
-    return DOMAIN <= 4000 ? 500 : DOMAIN <= 8000 ? 1000 : 2000;
+    // Spacing for what is on screen, so zooming in gives finer lines.
+    const span = DOMAIN * viewSpan();
+    if (span <= 600) return 50;
+    if (span <= 1500) return 100;
+    if (span <= 3000) return 250;
+    if (span <= 5000) return 500;
+    if (span <= 10000) return 1000;
+    return 2000;
   }
 
   function draw() {
@@ -1697,9 +1780,10 @@
     ctx.lineWidth = 1 * dpr;
     ctx.beginPath();
     for (let k = step; k < DOMAIN; k += step) {
-      const p = (k / DOMAIN) * W;
-      ctx.moveTo(p, 0); ctx.lineTo(p, W);
-      ctx.moveTo(0, p); ctx.lineTo(W, p);
+      const [px] = toPx(k, 0, W);
+      const [, py] = toPx(0, k, W);
+      if (px >= 0 && px <= W) { ctx.moveTo(px, 0); ctx.lineTo(px, W); }
+      if (py >= 0 && py <= W) { ctx.moveTo(0, py); ctx.lineTo(W, py); }
     }
     ctx.stroke();
 
@@ -1871,22 +1955,33 @@
     ctx.font = `${10 * dpr}px system-ui, sans-serif`;
     ctx.fillStyle = css('--text-secondary');
     for (let k = step; k < DOMAIN; k += step) {
-      const p = (k / DOMAIN) * W;
-      const label = k / 1000 + ' km';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, p, W - 4 * dpr);
-      ctx.textAlign = 'left';
-      ctx.fillText(label, 4 * dpr, W - p + 3 * dpr);
+      const label = step < 1000 ? `${k} m` : `${k / 1000} km`;
+      const [px] = toPx(k, 0, W);
+      const [, py] = toPx(0, k, W);
+      if (px >= 20 * dpr && px <= W - 20 * dpr) {
+        ctx.textAlign = 'center';
+        ctx.fillText(label, px, W - 4 * dpr);
+      }
+      if (py >= 12 * dpr && py <= W - 12 * dpr) {
+        ctx.textAlign = 'left';
+        ctx.fillText(label, 4 * dpr, py + 3 * dpr);
+      }
     }
     if (state.frame) {
-      const ne = state.frame.toLatLon(DOMAIN, DOMAIN);
-      const sw = state.frame.toLatLon(0, 0);
+      // The corners of what is on screen, not of the whole map.
+      const neXY = fromPx(W, 0, W);
+      const swXY = fromPx(0, W, W);
+      const ne = state.frame.toLatLon(neXY.x, neXY.y);
+      const sw = state.frame.toLatLon(swXY.x, swXY.y);
       ctx.textAlign = 'right';
       ctx.fillText(T.formatLatLon(ne.lat, ne.lon, 4), W - 6 * dpr, 112 * dpr);
       ctx.textAlign = 'left';
       ctx.fillText(T.formatLatLon(sw.lat, sw.lon, 4), 6 * dpr, W - 16 * dpr);
     }
 
+    $('zoomIn').disabled = mapView.zoom >= MAX_ZOOM - 1e-6;
+    $('zoomOut').disabled = mapView.zoom <= 1 + 1e-6;
+    $('zoomReset').disabled = mapView.zoom <= 1 + 1e-6;
     $('legendHazard').hidden = !state.hazard;
     $('legendTruth').hidden = !showTruth();
     $('legendHint').hidden = !state.hint;
@@ -2095,9 +2190,11 @@
 
   function eventToWorld(e) {
     const rect = canvas.getBoundingClientRect();
-    const fx = (e.clientX - rect.left) / rect.width;
-    const fy = (e.clientY - rect.top) / rect.height;
-    return { x: fx * DOMAIN, y: (1 - fy) * DOMAIN, px: e.clientX - rect.left, py: e.clientY - rect.top, scale: rect.width / DOMAIN };
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const w = fromPx(px, py, rect.width);
+    // scale is screen pixels per metre, so hit testing works at any zoom.
+    return { x: w.x, y: w.y, px, py, scale: rect.width / (DOMAIN * viewSpan()) };
   }
 
   function nearestReport(w) {
@@ -2110,7 +2207,116 @@
     return bestD <= 11 ? best : -1;
   }
 
+  // Redraw at most once a frame while dragging or zooming. None of this
+  // changes the reports or the model, so there is nothing to work out again.
+  let drawPending = false;
+  function requestDraw() {
+    if (drawPending) return;
+    drawPending = true;
+    requestAnimationFrame(() => {
+      drawPending = false;
+      draw();
+    });
+  }
+
+  const pointers = new Map();
+  let drag = null;
+  let pinch = null;
+  let dragged = false;
+
+  function pinchFrom() {
+    const [a, b] = [...pointers.values()];
+    const rect = canvas.getBoundingClientRect();
+    return {
+      dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      anchor: fromPx((a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top, rect.width),
+    };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      dragged = false;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy };
+    } else if (pointers.size === 2) {
+      drag = null;
+      pinch = pinchFrom();
+    }
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture is a nicety */ }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const rect = canvas.getBoundingClientRect();
+    if (pinch && pointers.size >= 2) {
+      const now = pinchFrom();
+      if (zoomBy(now.dist / pinch.dist, pinch.anchor)) requestDraw();
+      pinch.dist = now.dist;
+      dragged = true;
+      return;
+    }
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!dragged && Math.hypot(dx, dy) < 4) return;
+    if (!dragged) canvas.style.cursor = 'grabbing';
+    dragged = true;
+    const s = viewSpan();
+    // Pulling the map to the right shows what lay to the west.
+    mapView.cx = drag.cx - (dx / rect.width) * s;
+    mapView.cy = drag.cy + (dy / rect.height) * s;
+    clampView();
+    requestDraw();
+  });
+
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 0) {
+      drag = null;
+      canvas.style.cursor = '';
+    }
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const step = e.deltaMode === 1 ? 0.05 : e.deltaMode === 2 ? 1 : 0.002;
+      const factor = Math.max(0.2, Math.min(5, Math.exp(-e.deltaY * step)));
+      if (zoomBy(factor, eventToWorld(e))) requestDraw();
+    },
+    { passive: false },
+  );
+
+  canvas.addEventListener('keydown', (e) => {
+    const step = 0.15 * viewSpan();
+    let used = true;
+    if (e.key === '+' || e.key === '=') zoomBy(1.5, null);
+    else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.5, null);
+    else if (e.key === '0') resetView();
+    else if (e.key === 'ArrowLeft') mapView.cx -= step;
+    else if (e.key === 'ArrowRight') mapView.cx += step;
+    else if (e.key === 'ArrowUp') mapView.cy += step;
+    else if (e.key === 'ArrowDown') mapView.cy -= step;
+    else used = false;
+    if (!used) return;
+    e.preventDefault();
+    clampView();
+    requestDraw();
+  });
+
+  $('zoomIn').addEventListener('click', () => { if (zoomBy(1.6, null)) requestDraw(); });
+  $('zoomOut').addEventListener('click', () => { if (zoomBy(1 / 1.6, null)) requestDraw(); });
+  $('zoomReset').addEventListener('click', () => { resetView(); requestDraw(); });
+
   canvas.addEventListener('click', (e) => {
+    // A drag moved the map; it was not a click on a place.
+    if (dragged) return;
     const w = eventToWorld(e);
     const i = nearestReport(w);
     if (i >= 0 && state.reports[i].first) return; // the first alarm stays put

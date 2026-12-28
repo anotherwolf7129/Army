@@ -92,16 +92,20 @@
   // from the bottom left corner, `size` across). Positions are in CSS pixels
   // of a square `cssSize` wide, top left origin, ready for absolutely placed
   // images. `pixelRatio` asks for sharper tiles on high density screens.
-  function tilesFor(provider, frame, cssSize, { pixelRatio = 1, key = '', maxTiles = 64 } = {}) {
+  // `window` is the part of the frame on screen, in metres from its south-west
+  // corner: { x0, y0, size }. It defaults to the whole frame. Zooming in gives
+  // a smaller window, which earns a sharper tile zoom for the same screen size.
+  function tilesFor(provider, frame, cssSize, { pixelRatio = 1, key = '', maxTiles = 64, window: win } = {}) {
     const p = typeof provider === 'string' ? PROVIDERS[provider] : provider;
     if (!p) throw new Error('Unknown map provider');
     if (p.needsKey && !key) return { tiles: [], zoom: NaN, missingKey: true };
-    const sw = frame.toLatLon(0, 0);
-    const ne = frame.toLatLon(frame.size, frame.size);
+    const w = win && win.size > 0 ? win : { x0: 0, y0: 0, size: frame.size };
+    const sw = frame.toLatLon(w.x0, w.y0);
+    const ne = frame.toLatLon(w.x0 + w.size, w.y0 + w.size);
     // The sharpest zoom for the screen, stepped down while it would need too
     // many tiles (large windows on high density screens). The tiles are then
     // drawn a little larger, which costs some sharpness, not the map.
-    let z = chooseZoom(frame.centerLat, frame.size / (cssSize * pixelRatio), p.maxZoom);
+    let z = chooseZoom(frame.centerLat, w.size / (cssSize * pixelRatio), p.maxZoom);
     let x0;
     let x1;
     let y0;
@@ -118,7 +122,7 @@
     const tiles = [];
     const toCss = (lat, lon) => {
       const q = frame.toLocal(lat, lon);
-      return { left: (q.x / frame.size) * cssSize, top: (1 - q.y / frame.size) * cssSize };
+      return { left: ((q.x - w.x0) / w.size) * cssSize, top: (1 - (q.y - w.y0) / w.size) * cssSize };
     };
     for (let y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) {
       for (let x = x0; x <= x1; x++) {

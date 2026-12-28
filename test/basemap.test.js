@@ -95,3 +95,41 @@ test('large windows on high density screens still get a map', () => {
     }
   }
 });
+
+test('zooming into part of the map earns sharper tiles that still cover the view', () => {
+  const frame = T.makeFrame(37.5663, 126.9779, 8000);
+  const whole = B.tilesFor('osm', frame, 760, { pixelRatio: 2 });
+  let last = whole.zoom;
+  for (const zoom of [2, 4, 8, 16]) {
+    const size = 8000 / zoom;
+    const x0 = 4000 - size / 2;
+    const { tiles, zoom: z } = B.tilesFor('osm', frame, 760, {
+      pixelRatio: 2,
+      window: { x0, y0: x0, size },
+    });
+    assert.ok(tiles.length > 0 && tiles.length <= 64, `${zoom}x: ${tiles.length} tiles`);
+    assert.ok(z >= last, `${zoom}x: zoom ${z} is not sharper than ${last}`);
+    last = z;
+    const minLeft = Math.min(...tiles.map((t) => t.left));
+    const maxRight = Math.max(...tiles.map((t) => t.left + t.width));
+    const minTop = Math.min(...tiles.map((t) => t.top));
+    const maxBottom = Math.max(...tiles.map((t) => t.top + t.height));
+    assert.ok(minLeft <= 0.5 && maxRight >= 759.5, `${zoom}x: sideways coverage`);
+    assert.ok(minTop <= 0.5 && maxBottom >= 759.5, `${zoom}x: up and down coverage`);
+  }
+  assert.ok(last > whole.zoom, 'zoomed right in is sharper than the whole map');
+});
+
+test('a window puts its own centre in the middle of the screen', () => {
+  const frame = T.makeFrame(37.5663, 126.9779, 8000);
+  // A window over the north-east quarter.
+  const win = { x0: 4000, y0: 4000, size: 4000 };
+  const { tiles } = B.tilesFor('osm', frame, 800, { window: win });
+  // The tile holding the window's centre must straddle the middle of the screen.
+  const c = tiles.find((t) => t.left <= 400 && t.left + t.width >= 400 && t.top <= 400 && t.top + t.height >= 400);
+  assert.ok(c, 'a tile covers the centre of the screen');
+  // The whole-map call and the windowed call disagree about what is in the middle.
+  const { tiles: all } = B.tilesFor('osm', frame, 800, { window: { x0: 0, y0: 0, size: 8000 } });
+  const a = all.find((t) => t.left <= 400 && t.left + t.width >= 400 && t.top <= 400 && t.top + t.height >= 400);
+  assert.notEqual(c.url, a.url, 'the north-east quarter is not centred on the whole map');
+});
