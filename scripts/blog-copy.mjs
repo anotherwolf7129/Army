@@ -5,6 +5,13 @@
 // Copies the three scripts unchanged and writes play.html from index.html with
 // the blog's palette, a link back to the write-up, visible focus outlines,
 // absolute script paths, and a note of which commit it came from.
+//
+// The blog serves only what is on main. Copying from a branch that is not
+// merged yet puts code on the live site that is in no repository, which is how
+// the two drifted apart before. So this refuses to write unless HEAD is on
+// origin/main and the working tree is clean. Pass --unmerged to override for a
+// deliberate preview; the stamp then says so, and blog-check.mjs will fail
+// until it is merged and copied again.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -20,10 +27,33 @@ fs.mkdirSync(out, { recursive: true });
 const SCRIPTS = ['plume-core.js', 'terrain.js', 'wind.js', 'stations.js', 'basemap.js', 'stability.js'];
 const BASE = '/projects/source-tracking/';
 
+const allowUnmerged = process.argv.includes('--unmerged');
+const git = (cmd) => execSync(cmd, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+
 let commit = 'unknown';
+let unmerged = false;
 try {
-  commit = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
-} catch {}
+  commit = git('git rev-parse --short HEAD');
+  const dirty = git('git status --porcelain');
+  let onMain = false;
+  try {
+    git('git merge-base --is-ancestor HEAD origin/main');
+    onMain = true;
+  } catch {}
+  unmerged = !onMain || dirty !== '';
+  if (unmerged && !allowUnmerged) {
+    const why = [];
+    if (!onMain) why.push(`HEAD (${commit}) is not on origin/main`);
+    if (dirty) why.push('the working tree has uncommitted changes');
+    console.error(`Refusing to write: ${why.join(', ')}.`);
+    console.error('The blog serves only what is on main. Merge first, pull, then copy.');
+    console.error('For a deliberate preview of unmerged work, pass --unmerged.');
+    process.exit(1);
+  }
+} catch {
+  // No git here. Fall back to the old behaviour and stamp it unknown.
+}
+const stamp = unmerged ? `${commit}-unmerged` : commit;
 
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const replace = (from, to) => {
@@ -62,7 +92,7 @@ replace(
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }`,
 );
 for (const f of SCRIPTS) replace(`<script src="${f}"></script>`, `<script src="${BASE}${f}"></script>`);
-replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="simulator-source" content="army@${commit}">`);
+replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="simulator-source" content="army@${stamp}">`);
 // The blog site runs the KMA relay (app/api/kma/route.ts in the website repo).
 replace('<meta name="kma-relay" content="">', '<meta name="kma-relay" content="/api/kma">');
 // And the elevation relay (app/api/dem/route.ts).
@@ -83,4 +113,4 @@ if (vworldKey) replace('<meta name="vworld-key" content="">', `<meta name="vworl
 
 fs.writeFileSync(path.join(out, 'play.html'), html);
 for (const f of SCRIPTS) fs.copyFileSync(path.join(root, f), path.join(out, f));
-console.log(`Wrote play.html and ${SCRIPTS.join(', ')} to ${out} (from army@${commit}${vworldKey ? ', VWorld key kept' : ', no VWorld key'}).`);
+console.log(`Wrote play.html and ${SCRIPTS.join(', ')} to ${out} (from army@${stamp}${vworldKey ? ', VWorld key kept' : ', no VWorld key'}).`);

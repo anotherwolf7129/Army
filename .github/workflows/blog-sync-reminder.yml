@@ -50,13 +50,14 @@ jobs:
             const how = [
               'The blog serves its own copy of the simulator, so these changes are not on the site yet.',
               '',
-              'To update it, from a clone of this repo next to a clone of the website repo:',
+              'The blog serves only what is on main, so merge first, then copy. From a clone of this repo next to a clone of the website repo, with main checked out and up to date:',
               '',
               '```sh',
               'node scripts/blog-copy.mjs ../website/public/projects/source-tracking',
+              'node scripts/blog-check.mjs ../website/public/projects/source-tracking',
               '```',
               '',
-              'Then open a pull request on the website repo, update the write-up if the change needs it, and close this issue once that pull request is merged.',
+              'The copy refuses to run off an unmerged branch, and the check fails if the blog is serving anything that is not on main. Update the write-up if the change needs it, push the website, and close this issue.',
             ].join('\n');
 
             const { data: open } = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: label, per_page: 1 });

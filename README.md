@@ -63,20 +63,39 @@ They also run in GitHub Actions on every push.
 The blog at anotherwolf7129/website serves its own copy of the simulator at
 `/projects/source-tracking/play`. It does not update by itself.
 
+**The rule: the blog serves only what is on `main`.** Anything live on the site
+must be findable in this repository at a commit on `main`. Copying from a branch
+that is not merged yet puts code on the site that exists in no repository, which
+is how the two drifted apart in December 2026.
+
 * Whenever a simulator file (`index.html`, `plume-core.js`, `terrain.js`,
-  `wind.js`, `stations.js`) changes on `main`, the **blog sync reminder** workflow opens an issue
-  labelled `blog-sync`, or adds a comment to the one already open, listing the
-  changes.
-* To update the blog, run this from a clone of this repo next to a clone of the
-  website repo, then open a pull request on the website repo:
+  `wind.js`, `stations.js`, `basemap.js`, `stability.js`) changes on `main`, the
+  **blog sync reminder** workflow opens an issue labelled `blog-sync`, or adds a
+  comment to the one already open, listing the changes.
+* Merge first, then copy. Run this from a clone of this repo next to a clone of
+  the website repo, with `main` checked out and up to date:
 
   ```sh
   node scripts/blog-copy.mjs ../website/public/projects/source-tracking
   ```
 
   It copies the scripts and writes `play.html` with the blog's colours, a link
-  back to the write-up, absolute script paths and the commit it came from.
-* Close the `blog-sync` issue once the website pull request is merged.
+  back to the write-up, absolute script paths and the commit it came from. It
+  refuses to write if `HEAD` is not on `origin/main` or the working tree is
+  dirty. For a deliberate preview of unmerged work, pass `--unmerged`; the
+  stamp then says so and the check below fails until it is merged and copied
+  again.
+* To see whether the two are in step:
+
+  ```sh
+  node scripts/blog-check.mjs ../website/public/projects/source-tracking
+  ```
+
+  It builds a copy from a clean worktree of `origin/main` and compares. It
+  fails if the blog's files are not what `main` produces, or if the commit
+  stamped into `play.html` is not on `main`. The stamp is allowed to lag, since
+  `main` moves for reasons that do not touch the simulator.
+* Close the `blog-sync` issue once the website change is pushed.
 
 ## Using it
 
@@ -230,7 +249,8 @@ and the alarm level.
 | `test/validation.test.js` | Fast checks on the field data file and its helpers |
 | `validation/sagebrush.mjs` | Scores the model and the estimate against Project Sagebrush Phase 1 (`npm run validate`) |
 | `validation/data/psb1.txt` | Compact copy of the NOAA tracer and weather data used |
-| `scripts/blog-copy.mjs` | Makes the blog's copy of the simulator |
+| `scripts/blog-copy.mjs` | Makes the blog's copy of the simulator, from `main` only |
+| `scripts/blog-check.mjs` | Checks the blog's copy against `main` |
 | `.github/workflows/blog-sync-reminder.yml` | Opens a reminder issue when the blog copy falls behind |
 | `scripts/serve.js` | Tiny preview server for `npm start`, no dependencies |
 
